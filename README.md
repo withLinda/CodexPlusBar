@@ -1,163 +1,277 @@
 # CodexPlusBar
 
-**Switch Codex accounts without signing in every time.**
+Use CodexPlusBar to switch accounts in ChatGPT, Codex, and OpenChamber on your Mac. Save each account’s sign-in so you can switch without signing in again. Compare the remaining quota for each account before you switch. Each browser account uses a separate Chrome profile.
 
-CodexPlusBar is a **Mac account switcher for ChatGPT / Codex and OpenChamber**. Save your sign-ins, compare remaining quota, and switch to the account you need. Each browser account gets its own Chrome profile.
+**[Download the Mac app (.dmg)](https://github.com/withLinda/CodexPlusBar/releases/latest/download/CodexPlusBar.dmg)** · [Download Account Priority for OpenChamber (.zip)](https://github.com/withLinda/CodexPlusBar/releases/latest/download/expiry-selector.zip) · [Get started](#get-started) · [Release notes and checksums](https://github.com/withLinda/CodexPlusBar/releases/latest)
 
-Hit a limit or need your work account? Switch to a saved sign-in instead of repeating the login flow.
+**Requirements:** Use a Mac with Apple silicon or an Intel processor and macOS 14 or later. For browser sign-in, install [Google Chrome](https://www.google.com/chrome/).
 
-**[Download Mac app (.dmg)](https://github.com/withLinda/CodexPlusBar/releases/latest/download/CodexPlusBar.dmg)** · **[Download OpenChamber extension (.zip)](https://github.com/withLinda/CodexPlusBar/releases/latest/download/expiry-selector.zip)** · [Quick start](#get-started) · [Release notes & checksums](https://github.com/withLinda/CodexPlusBar/releases/latest)
+![Profile Manager shows the remaining quota and the switch controls for a sample account.](docs/screenshots/1.6.1/profile-manager.png)
 
-macOS 14+ · Apple silicon & Intel · Signed and notarized · [Google Chrome](https://www.google.com/chrome/) required for browser sign-in
-
-![Choose a saved account in Profile Manager, then Switch and open ChatGPT / Codex or Switch OpenChamber](docs/screenshots/1.6.1/profile-manager.png)
-
-*Choose an account, check its quota, and switch. Screenshots use sample accounts in 1.6.1; Account Priority uses extension 0.1.0.*
-
-## Switch between your saved accounts
-
-- **ChatGPT / Codex desktop:** choose **Switch and open** to verify the saved sign-in, change accounts, and reopen the app.
-- **OpenChamber:** choose **Switch** to select the saved OpenAI account in your running local OpenChamber app.
-- **Codex in Chrome:** choose **Open Codex** to open that account's dedicated browser profile.
-
-### Set up app switching
-
-1. [Add a profile](#get-started), then sign in to that account in ChatGPT / Codex or OpenChamber.
-2. Choose **Save current sign-in** in that app's CodexPlusBar row. Repeat for each account and app.
-3. Select a saved account, choose **Switch and open** or **Switch**, and wait for confirmation.
-
-Finish active work before desktop switching: it closes and reopens the app. Browser sessions and app sign-ins are separate.
-
-**OpenChamber 2.9.1:** Follow the [shared-service setup](#connect-openchamber-to-the-shared-service) first. In 1.7.14, **Save current sign-in** also gives the verified OpenChamber account your CodexPlusBar profile name. To update a login previously saved as **OpenAI**, select the matching account and profile and save it again. This changes the account row, not the provider heading. No repair is needed.
-
-## Choose the right account—and keep it ready
-
-### See your capacity at a glance
-
-- **Compare your Codex accounts:** remaining **5H / 7D** usage, reset countdowns, refresh status, and subscription expiry when available.
-- **Stay up to date:** refresh on launch, every five minutes, or manually.
-- **Find an account quickly:** search by email or phone; filter by status tag or quota; sort by reset time, expiry, or your saved order.
-- **Pin an account:** show its usage in the menu bar. Browse with **↑ / ↓**; zoom with **⌘+ / ⌘− / ⌘0**.
-
-<img src="docs/screenshots/1.6.1/menu-bar.png" alt="Menu bar panel comparing Codex account quota with reset countdowns and quick switching actions" width="440">
-
-*Check what's available without leaving your work.*
-
-### Keep accounts ready to use
-
-- **Check and repair:** **Check sign-ins** verifies OpenChamber logins. **Repair both** sets up or renews both app sign-ins through Chrome; install ChatGPT / Codex and keep OpenChamber running.
-- **Sync OpenChamber logins:** on supported private servers, sync aligns the OpenAI login list with your Codex profiles and can remove surplus logins. It is unavailable on a shared service so that CLI-only accounts are kept. You can still save, switch, and repair individual profiles.
-- **Organize the details:** labels, links, notes, phone numbers, status tags, optional passwords, and 2FA secrets with copyable TOTP codes. Private fields stay covered until revealed.
-- **Handle larger collections:** bulk-import email/password/2FA rows through **More → Import from Text…**, group by phone number, and track Gmail dot variations in **Email Tools**.
-- **Make it yours:** light, dark, or system appearance; three contrast levels; adjustable dark canvas depth.
-- **Sync between Macs:** opt in to [iCloud Sync](#icloud-sync) for profile details and saved login sessions. Review and import incoming sessions before using them.
+The screenshots show sample accounts in CodexPlusBar 1.6.1 and Account Priority 0.1.0.
 
 ## Get started
 
+[Install the Mac app](#install-from-the-dmg) → [Add a profile](#add-your-first-account) → [Save the app sign-in](#set-up-app-switching).
+
 ### Install from the DMG
 
-1. [Download the signed and notarized CodexPlusBar 1.7.14 DMG (build 37)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.14/CodexPlusBar.dmg). It runs on Apple silicon and Intel Macs with macOS 14 or later.
-2. If CodexPlusBar is running, quit it first. Open the DMG and drag **CodexPlusBar.app** onto the **Applications** shortcut. Choose **Replace** to update an existing copy.
-3. Eject the DMG. Open **Applications → CodexPlusBar** and confirm the first-open prompt if shown. The app appears in the **menu bar**. Updating keeps your saved profiles and sign-ins.
+1. [Download the signed and notarized CodexPlusBar 1.7.15 DMG (build 38)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.15/CodexPlusBar.dmg).
+2. If CodexPlusBar is open, quit the app. To quit without the menu bar icon, press **⌘Q** in the CodexPlusBar window. You can open this window from **Applications**.
+3. Open the DMG.
+4. Drag **CodexPlusBar.app** onto the **Applications** shortcut. If Finder asks you to replace an existing copy, select **Replace**.
+5. Eject the DMG.
+6. Open **CodexPlusBar** from **Applications**. If macOS asks for confirmation, let it open the app. The CodexPlusBar icon appears in the menu bar.
 
-The [1.7.14 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.14) also includes a fresh [Account Priority 0.3.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.14/expiry-selector.zip) and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.14/SHA256SUMS). To verify both downloads, put all three files in one folder and run `shasum -a 256 -c SHA256SUMS` there. Both filenames should report `OK`.
+The update keeps your profiles and saved sign-ins. If you update from a version before 1.6.2, the app keeps your old Claude records. These records stay hidden and inactive.
 
-**New to automatic switching?** The DMG installs CodexPlusBar; the ZIP installs Account Priority inside OpenChamber. Follow [the extension installation steps](#install-or-update-the-extension-zip) if you want automatic switching. If you already have Account Priority 0.3.0, only the DMG needs updating.
+The DMG contains the Mac app. For automatic account selection in OpenChamber, [install the Account Priority extension](#install-or-update-the-extension-zip). If you already have Account Priority 0.3.0, update only the Mac app.
 
-### Connect OpenChamber to the shared service
+**Optional: Check the downloads.** The [1.7.15 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.15) includes the DMG, the [Account Priority 0.3.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.15/expiry-selector.zip), and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.15/SHA256SUMS).
 
-For OpenChamber 2.9.1, the tested configuration is the **standalone OpenCode 2.3.2 CLI** on the same Mac. The CodexPlusBar DMG does not install the CLI.
-
-1. If you need the CLI, download the macOS ZIP for your chip from the [official OpenCode 2.3.2 release](https://github.com/anomalyco/opencode/releases/tag/v2.3.2). Extract `opencode` and keep it in a permanent folder. The examples below assume you placed it at `~/.local/opt/opencode/2.3.2/opencode`; substitute your actual path if different.
-2. Finish any running responses. In Terminal, verify the binary and start its shared service:
+1. Put all three files in the same folder.
+2. In Terminal, run this command from that folder:
 
    ```bash
-   "$HOME/.local/opt/opencode/2.3.2/opencode" --version
-   "$HOME/.local/opt/opencode/2.3.2/opencode" service start
+   shasum -a 256 -c SHA256SUMS
    ```
 
-3. After the command prints a local URL, open **OpenChamber → Settings → General → OpenCode Server** and turn on **Use shared OpenCode service**. Automatic binary selection can attach to an already running service. If you specify **OpenCode binary path**, select the same executable and choose **Save + reload**. Wait until the desktop is ready.
-4. Keep OpenChamber open. In CodexPlusBar, choose the matching profile and **Save current sign-in**. OpenChamber may call the server *external*: `127.0.0.1` still means this Mac. The **Add to OpenCode config** button in General is for OpenChamber’s own tools, failover, and session titles. It is not required for Save and does not install Account Priority.
-
-**“Server process exited with code 1” or “could not verify OpenChamber’s local server”?** Check the **full path** in step 2. On the affected Mac, automatic lookup found older CLIs that did not support `serve --service`. Starting 2.3.2 by its full path and then enabling shared mode worked. A running service alone is not enough: OpenChamber must also connect to it. You do not need to renew a sign-in or accept an OpenCode update to complete these steps; do updates after active work is finished.
-
-**“OpenChamber sign-in saved” but the account row still says “OpenAI”?** Open the updated app from Applications and repeat **Save current sign-in** for that account. If the app says the name update wasn’t confirmed, the sign-in is already saved; retry Save when the service is ready. Other account names and the active selection are left alone.
+3. Make sure the result shows `OK` for both `CodexPlusBar.dmg` and `expiry-selector.zip`.
 
 ### Add your first account
 
-1. **Open the manager.** Click CodexPlusBar in the menu bar and choose **Manage profiles**.
-2. **Add an account.** Choose **Add profile** and set its label in **Profile details**. Profiles now use Codex automatically.
-3. **Sign in.** Choose **Open Codex** and sign in in the dedicated Chrome window. No API key is needed for usage tracking.
-4. **Check your capacity.** Return and choose **Check now** if needed. Add your other accounts and pin a favorite.
+1. In the menu bar, select the CodexPlusBar icon.
+2. Select **Manage profiles**.
+3. Select **Add profile**. New profiles use Codex.
+4. In **Profile details**, enter a label for the account.
+5. Select **Open Codex**.
+6. Sign in to the account in the Chrome window that opens.
+7. Return to CodexPlusBar. To get the current quota, select **Check now**.
 
-Ready to change accounts in your apps? [Save their sign-ins and start switching](#set-up-app-switching).
+Repeat these steps for each account. CodexPlusBar does not need an API key to check quota. A browser sign-in is separate from a desktop app sign-in.
 
-**Reading the numbers:** percentages mean **remaining**, not used. `5H` and `7D` are quota windows. `—` means unavailable. Subscription expiry is separate from a quota reset. Changes to ChatGPT's website can temporarily affect refreshes.
+## Switch between your saved accounts
 
-Updating the app keeps your saved profiles and sign-ins. iCloud Sync stays opt-in on each Mac. If you cannot find the menu icon to quit an older version, open CodexPlusBar from Applications and press **⌘Q** in its window, then follow the DMG steps above. If upgrading from before 1.6.2, earlier Claude records remain stored but inactive and hidden.
+### Set up app switching
+
+1. For OpenChamber 2.9.1, first [connect OpenChamber to the shared service](#connect-openchamber-to-the-shared-service).
+2. Sign in to the account in the app you want to switch: ChatGPT / Codex or OpenChamber.
+3. In CodexPlusBar, select the profile for that account.
+4. In the row for the app, select **Save current sign-in**.
+
+Repeat steps 2 through 4 for each account and each app. For OpenChamber, CodexPlusBar also gives the verified account the name of the profile. This changes the account row. The provider heading stays **OpenAI**.
+
+| App | How to switch |
+| --- | --- |
+| ChatGPT / Codex desktop | Finish your work in the desktop app. The switch closes the app. In CodexPlusBar, select the saved profile. Select **Switch and open**. CodexPlusBar checks the sign-in and reopens the app with that account. Wait for confirmation. |
+| OpenChamber | Keep OpenChamber open on this Mac. In CodexPlusBar, select the saved profile. Select **Switch**. Wait for confirmation. |
+| Codex in Chrome | In CodexPlusBar, select the profile. Select **Open Codex**. Codex opens in the Chrome profile for that account. |
+
+### Connect OpenChamber to the shared service
+
+In this configuration, OpenChamber and the OpenCode command-line interface (CLI) use the same service on your Mac.
+
+| Component | Tested version |
+| --- | --- |
+| CodexPlusBar | 1.7.15 (build 38) |
+| OpenChamber | 2.9.1 |
+| Standalone OpenCode CLI | 2.5.1 |
+| Account Priority (optional) | 0.3.0 |
+
+**Install the CLI.** The CodexPlusBar DMG does not contain OpenCode.
+
+1. From the [OpenCode 2.5.1 release](https://github.com/anomalyco/opencode/releases/tag/v2.5.1), download the macOS ZIP for your processor.
+2. Extract `opencode` into a permanent folder. The examples use `~/.local/opt/opencode/2.5.1/opencode`. If your path is different, use your path in each command.
+3. In Terminal, check the CLI version:
+
+   ```bash
+   "$HOME/.local/opt/opencode/2.5.1/opencode" --version
+   ```
+
+   Make sure the result shows `2.5.1`. This command checks the file, not the running service.
+
+**Start or update the service.** Use only the command for your case.
+
+- **First installation:** Start the service.
+
+  ```bash
+  "$HOME/.local/opt/opencode/2.5.1/opencode" service start
+  ```
+
+- **Update of a running service:** Wait for active responses to finish. Then restart the service with the new CLI. Installation alone does not change the running version.
+
+  ```bash
+  "$HOME/.local/opt/opencode/2.5.1/opencode" service restart
+  ```
+
+**Connect OpenChamber.**
+
+1. Wait for the command to show a local URL.
+2. In OpenChamber, open **Settings → General → OpenCode Server**.
+3. Turn on **Use shared OpenCode service**. Automatic selection can connect to a running service.
+4. If you set **OpenCode binary path** manually, select the same `opencode` file. Select **Save + reload**.
+
+**Check the connection.** Keep OpenChamber open. These commands use `jq` to show the fields you need.
+
+1. Check the OpenChamber connection. If OpenChamber uses a different local port, replace `57123` with that port.
+
+   ```bash
+   curl -fsS http://127.0.0.1:57123/health | jq '{ready: .isOpenCodeReady, source: .opencodeBinarySource, port: .openCodePort}'
+   ```
+
+   Make sure `ready` is `true` and `source` is `"shared-service"`. Note the `port` in the result.
+
+2. Check the OpenCode service registration:
+
+   ```bash
+   jq '{version, url}' "${XDG_STATE_HOME:-$HOME/.local/state}/opencode/service.json"
+   ```
+
+   Make sure `version` is `"2.5.1"`. The port at the end of `url` must match the port from step 1. If the version is older, use the update command above. Then check the connection again.
+
+OpenChamber can call the service *external*. An address of `127.0.0.1` refers to this Mac. The **Add to OpenCode config** button in **General** configures OpenChamber tools, failover, and session titles. You do not need this button to save a sign-in. To install Account Priority, use [the extension settings](#install-or-update-the-extension-zip).
+
+**If OpenChamber shows “Server process exited with code 1” or “could not verify OpenChamber’s local server”:**
+
+Automatic selection can find an older CLI that does not support `serve --service`. Use the full path to the tested CLI. Check the connection again. You do not need to sign in again.
+
+**If the account row still shows “OpenAI”:**
+
+1. Open the updated CodexPlusBar app from **Applications**.
+2. In OpenChamber, select the account you want to rename.
+3. In CodexPlusBar, select the matching profile.
+4. Select **Save current sign-in**.
+
+If the app cannot confirm the name change, it still keeps the sign-in. When the service is ready, select **Save current sign-in** again. You do not need to repair the sign-in. The save does not change the other account names or the active selection.
+
+<a id="choose-the-right-accountand-keep-it-ready"></a>
+<a id="see-your-capacity-at-a-glance"></a>
+
+## Check account quota
+
+The percentages show how much quota **remains**. A quota reset does not change the subscription expiry date.
+
+| Display | Meaning |
+| --- | --- |
+| `5H` | Remaining quota for the five-hour period |
+| `7D` | Remaining quota for the seven-day period |
+| Reset countdown | Time before the quota resets |
+| `—` | No value is available |
+
+<img src="docs/screenshots/1.6.1/menu-bar.png" alt="The menu bar panel shows remaining quota and reset times for each account." width="440">
+
+- **Refresh:** Check quota at startup, every five minutes, or manually. The app shows the refresh status and the subscription expiry date when available. Changes to the ChatGPT website can temporarily prevent a refresh.
+- **Find a profile:** Search by email address or phone number. Filter by status tag or quota. Sort by reset time, expiry date, or saved order.
+- **Menu bar:** Pin a profile to show its quota in the menu bar. Use **↑** and **↓** to move between profiles. Use **⌘+**, **⌘−**, or **⌘0** to change or reset the zoom.
+
+<a id="keep-accounts-ready-to-use"></a>
+
+## Manage profiles and sign-ins
+
+- **Check sign-ins** checks the saved OpenChamber sign-ins.
+- **Repair both** uses Chrome to set up or renew the two app sign-ins. Install ChatGPT / Codex first. Keep OpenChamber open during the repair.
+- **Sync OpenChamber logins** makes the list of OpenAI sign-ins match your Codex profiles on a supported private server. It can remove extra sign-ins. On a shared service, CodexPlusBar disables this function to keep accounts that you use only in the CLI. You can still save, switch, or repair one profile at a time.
+- **Profile details:** You can store labels, links, notes, phone numbers, status tags, passwords, and two-factor authentication (2FA) secrets. You can copy a time-based one-time password (TOTP). The app hides private fields until you choose to show them.
+- **Import:** Use **More → Import from Text…** to import rows with an email address, a password, and a 2FA secret. You can group profiles by phone number. Use **Email Tools** to track Gmail addresses that differ only in the positions of the dots.
+- **Appearance:** Select light, dark, or system appearance. You can select one of three contrast levels. In dark appearance, you can also change the background darkness.
+- **Other Macs:** Use an [encrypted backup](#take-your-setup-to-another-mac) to transfer the setup. To keep profiles on two Macs up to date, use [iCloud Sync](#icloud-sync).
 
 ## Switch automatically in OpenChamber
 
-The optional **Account Priority 0.3.0** extension automatically selects eligible OpenAI accounts in this order:
+The optional Account Priority extension selects an OpenAI account for OpenChamber. Keep CodexPlusBar open. The extension needs current, verified account data and available quota. It does not select an account with unknown data, old data, or no remaining quota.
 
-1. **100% weekly (7D) quota remaining first**, regardless of remaining subscription days, so using an untouched weekly allowance can start its reset countdown. Among multiple full-weekly accounts, the soonest expiry wins.
-2. **Otherwise, soonest subscription expiry with usable quota.** Once fresh usage shows an account below 100% weekly quota, it returns to normal expiry ordering.
+| Condition | Which eligible account does the extension select? |
+| --- | --- |
+| At least one eligible account has 100% of its weekly quota. | The account with the earliest subscription expiry date **among eligible accounts with 100%** |
+| There are eligible accounts, but none has 100% of its weekly quota. | The eligible account with the earliest subscription expiry date |
+| No account is eligible. | The current account (no switch) |
 
-For example, an account with **30 days left and 100% weekly quota** beats one with **17 days left and partially used weekly quota**. If neither has 100%, the 17-day account wins. The first rule still requires usable five-hour quota and fresh, verified account evidence; an unavailable weekly quota does not count as 100%.
+The first rule also requires available five-hour quota. An unknown weekly quota does not count as 100%. First use of the weekly quota can start its reset countdown. After a refresh shows less than 100%, that account no longer has priority over accounts with 100%.
 
-![Account Priority showing subscription countdowns, the next eligible account, and an account excluded for exhausted five-hour quota](docs/screenshots/1.6.1/account-priority.png)
+**Example:** Account A expires in 30 days and has 100% weekly quota. Account B expires in 17 days and has 80%. If both accounts are eligible, the extension selects A. If both have 80%, it selects B.
 
-*See which account is next—and why another account cannot be used.*
+![Account Priority shows the next account and why an account with no five-hour quota cannot be used.](docs/screenshots/1.6.1/account-priority.png)
 
 ### Install or update the extension ZIP
 
-1. [Install CodexPlusBar from the latest DMG](#install-from-the-dmg), keep it running, and refresh your accounts.
-2. If Account Priority is already installed, choose **Pause Auto** and wait for acknowledgement.
-3. [Download expiry-selector.zip](https://github.com/withLinda/CodexPlusBar/releases/latest/download/expiry-selector.zip) and double-click it in Finder to extract the **expiry-selector** folder.
-4. In **OpenChamber → Settings → Extensions**, install or replace the extension by selecting that extracted folder, not the ZIP itself. Approve its plugin and local-service capabilities, then reload the updated extension.
-5. **Shared service only:** open **Settings → Extensions → Account Priority → Add to global config**. If the page says **In your global OpenCode config**, this step is done. This loads Account Priority for terminal OpenCode sessions too. If you later want to stop automatic selection, pause Auto first; disabling the panel alone does not remove the global plugin entry.
-6. Confirm the installed extension is **0.3.0**. Open **Account Priority**, recheck the accounts and expiry countdowns, disable competing native limit-switch/fallback settings, then explicitly enable or resume Auto.
+1. [Install CodexPlusBar from the DMG](#install-from-the-dmg).
+2. With CodexPlusBar open, refresh your accounts.
+3. If Account Priority is already installed, select **Pause Auto**. Wait for confirmation.
+4. [Download expiry-selector.zip](https://github.com/withLinda/CodexPlusBar/releases/latest/download/expiry-selector.zip).
+5. In Finder, double-click the ZIP to extract the **expiry-selector** folder.
+6. In OpenChamber, open **Settings → Extensions**.
+7. To install or replace the extension, select the extracted folder. Do not select the ZIP.
+8. Approve the permissions for the plugin and the local service.
+9. Reload the extension.
+10. If you use the shared service, open **Settings → Extensions → Account Priority**. Select **Add to global config**. If the page shows **In your global OpenCode config**, the plugin is already configured.
+11. Make sure the installed extension version is **0.3.0**.
+12. In **Account Priority**, check the accounts and the time remaining before each subscription expires.
+13. Turn off other OpenChamber settings that switch accounts at a quota limit or select a fallback account.
+14. Enable or resume **Auto**.
 
-Repeat the extension update on each Mac where it is installed. Updating the Mac app alone does not update the extension.
+The global plugin also applies to OpenCode sessions in Terminal. All OpenChamber sessions use the same selected account. Before you use the native **Use** control or disable the panel, pause **Auto**. If you disable only the panel, the global plugin entry stays in the configuration.
 
-**Account Priority says “Unavailable” after switching servers, even after Reconnect?** Check step 5 first. If the extension is already in the global config, the plugin can be listed as active while its local status listener is missing. Finish running responses, then restart the **same shared CLI** once:
+After CodexPlusBar checks, switches, or repairs a sign-in, Auto stays paused until you resume it. Update the extension on each Mac that uses it. An update to the Mac app does not update the extension.
 
-```bash
-"$HOME/.local/opt/opencode/2.3.2/opencode" service restart
-```
+### Account Priority troubleshooting
 
-Reopen the panel, choose **Reconnect** if needed, and check **Native active**. A previously saved **Auto** preference may resume after restart. If the panel connects but the account evidence is stale or missing, keep CodexPlusBar running and choose **Refresh all** in Profile Manager.
+**The panel shows “Unavailable” after a server change.** The plugin can appear active even when its local status listener is not running.
 
-**Blocked after updating OpenChamber?** Install **0.3.0** using the steps above if an older extension says “This OpenCode version has not passed compatibility checks.” Recheck alone cannot replace the older plugin. Version 0.3.0 removes that exact-version restriction: compatible future releases work automatically, while missing account APIs, failed hooks, or a disconnected event subscription get a specific explanation. A genuine breaking API change can still require an extension update.
+1. On the **Account Priority** settings page, check for **In your global OpenCode config**. If necessary, select **Add to global config**.
+2. If **Reconnect** does not restore the connection, wait for active responses to finish.
+3. Restart the shared service once with the same CLI. If Auto was on before the restart, it can resume.
 
-Keep CodexPlusBar running. Unknown, stale, or exhausted accounts cannot qualify; if none qualify, the current account stays selected. Selection is shared across OpenChamber sessions. Pause Auto before native **Use**. CodexPlusBar checks, switches, and repairs leave Auto paused until you resume it.
+   ```bash
+   "$HOME/.local/opt/opencode/2.5.1/opencode" service restart
+   ```
 
-Account Priority 0.3.0 was verified with **OpenChamber 2.7.2 / OpenCode 2.3.0**. See the [compatibility and recovery guide](Extensions/expiry-selector/README.md#supported-boundary).
+4. Open the panel again. If necessary, select **Reconnect**.
+5. Make sure **Native active** shows the expected account.
+6. If account data is old or missing, leave CodexPlusBar open. In Profile Manager, select **Refresh all**.
 
-Every release includes the current extension as **expiry-selector.zip**, alongside the Mac DMG and **SHA256SUMS**. The extension's version is recorded in its packaged `package.json` and can differ from the app version.
+**The panel shows “This OpenCode version has not passed compatibility checks.”** If you have an older extension, install version 0.3.0. A new check does not update the plugin. Version 0.3.0 checks the functions it needs instead of requiring an exact OpenCode version. It reports missing account APIs, failed hooks, or a disconnected event subscription. Some API changes require an extension update.
+
+The tests also covered Account Priority 0.3.0 with OpenChamber 2.7.2 and OpenCode 2.3.0. See the [compatibility and recovery guide](Extensions/expiry-selector/README.md#supported-boundary). Each release includes `expiry-selector.zip`, the Mac DMG, and `SHA256SUMS`. The `package.json` file in the ZIP gives the extension version. It can differ from the Mac app version.
 
 ## Take your setup to another Mac
 
-Choose **Settings → Backup & Transfer → Export Backup…**, set a password, and transfer the `.codexplusbarbackup` file. On the new Mac, install CodexPlusBar and choose **Restore Backup…**.
+A password-encrypted backup contains profile details, saved sign-ins, browser data, Email Tools data, and preferences.
 
-Password-encrypted backups include profile details, saved sign-ins, browser data, Email Tools, and preferences. Keep the password. Some browser sessions may need a fresh sign-in.
+1. On the source Mac, select **Settings → Backup & Transfer → Export Backup…**.
+2. Set a backup password. Keep this password for the restore.
+3. Transfer the `.codexplusbarbackup` file to the other Mac.
+4. On that Mac, install CodexPlusBar.
+5. Select **Restore Backup…**. Some browser sessions can require a new sign-in.
 
 ### iCloud Sync
 
-Included in the [latest DMG](https://github.com/withLinda/CodexPlusBar/releases/latest/download/CodexPlusBar.dmg). Install it on both Macs; no separate cloud build is needed. Local replica tests and signed Apple service probes passed; [live two-Mac acceptance, cross-device Keychain delivery, and automatic push delivery remain pending](docs/releases/2026-11-09-cloudkit-sync-validation.md#two-mac-acceptance--pending).
+iCloud Sync is optional on each Mac. The [latest DMG](https://github.com/withLinda/CodexPlusBar/releases/latest/download/CodexPlusBar.dmg) includes it. Local sync tests and signed tests of Apple services passed. [Tests on two Macs, Keychain delivery between Macs, and automatic push delivery are still pending](docs/releases/2026-11-09-cloudkit-sync-validation.md#two-mac-acceptance--pending).
 
-1. Sign in to the same iCloud account on both Macs and enable **Passwords & Keychain** in System Settings.
-2. On each Mac, open **Settings → iCloud Sync → Sync accounts with iCloud**. Profile details, passwords and 2FA secrets merge with the local accounts.
-3. **Include saved login sessions** starts on. Incoming browser, Codex and OpenChamber logins appear under **Saved sessions from iCloud**. Choose **Reload**, then **Import saved session** for the source Mac you want.
+1. Install CodexPlusBar on both Macs.
+2. Sign in to the same iCloud account on both Macs.
+3. On each Mac, turn on **Passwords & Keychain** in System Settings.
+4. In CodexPlusBar on each Mac, turn on **Settings → iCloud Sync → Sync accounts with iCloud**. The app merges profile details, passwords, and 2FA secrets with local account data.
 
-Import keeps a working local login when possible. Native imports save a login; **Switch** activates it. Expired or rotated credentials may need **Repair both** or a fresh sign-in. The selected native account and each Mac's browser stores stay local.
+**Optional: Transfer a saved sign-in.** The **Include saved login sessions** setting is on by default. Turn it off if you do not want to transfer sign-ins.
 
-Use **Sync Now** to retry pending changes. Missing encryption keys show **Waiting for iCloud Keychain**. Turning sync or saved sessions off stops new work and keeps existing copies. Restoring a backup pauses sync until you explicitly enable it again to merge.
+1. On the destination Mac, find **Saved sessions from iCloud**. This list shows incoming sessions for the browser, Codex, and OpenChamber.
+2. Select **Reload**.
+3. Review the sessions from the source Mac.
+4. For the session you want, select **Import saved session**.
+
+When possible, the import keeps a working local sign-in. For a desktop app, import saves the sign-in. To activate it, select **Switch**. If credentials expire or change, use **Repair both** or sign in again. The active desktop account and the browser data store stay local to each Mac.
+
+- To try pending changes again, select **Sync Now**.
+- If the encryption keys are not available, the app shows **Waiting for iCloud Keychain**.
+- If you turn off sync or saved session transfer, the app stops new transfers for that setting. It keeps existing copies.
+- If you restore a backup, the app pauses sync. To merge the restored data, turn on sync again.
 
 ### Data storage
 
-CodexPlusBar reads usage directly from OpenAI through your signed-in sessions. With iCloud Sync off, accounts stay local. When enabled, AES-GCM-encrypted payloads go to your private CloudKit database; app-owned encryption keys travel through iCloud Keychain. There is no CodexPlusBar-operated profile server.
+CodexPlusBar uses your signed-in sessions to read quota directly from OpenAI. With iCloud Sync off, CodexPlusBar keeps your account data on your Mac. CodexPlusBar does not operate a profile server.
 
-**Local passwords, 2FA secrets, and saved sign-in files are not encrypted by CodexPlusBar.** Covered fields are not a password vault. Keep your Mac account and backups private. Removing a profile also removes its local browser data.
+With iCloud Sync on, the app uses AES-GCM to encrypt the data it sends to your private CloudKit database. iCloud Keychain transfers the encryption keys that the app creates.
 
-**[Download CodexPlusBar](https://github.com/withLinda/CodexPlusBar/releases/latest/download/CodexPlusBar.dmg)** · [Report a problem or request a feature](https://github.com/withLinda/CodexPlusBar/issues)
+**CodexPlusBar does not encrypt local passwords, 2FA secrets, or saved sign-in files.** Hiding a field on the screen does not encrypt its contents. Protect your Mac account and your backups. If you remove a profile, the app also removes its local browser data.
+
+[Download CodexPlusBar](https://github.com/withLinda/CodexPlusBar/releases/latest/download/CodexPlusBar.dmg) · [Report a problem or request a feature](https://github.com/withLinda/CodexPlusBar/issues)
