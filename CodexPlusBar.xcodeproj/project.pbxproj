@@ -63,6 +63,7 @@
 		64C6B400D8B2DE3D58C7D6C1 /* CloudKitEngineDriver.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB2F4489D4633C4EEC111474 /* CloudKitEngineDriver.swift */; };
 		64FA25D57C1F29959BB5115B /* ChromeProfileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68B451BFB2C027E9029F6F23 /* ChromeProfileStore.swift */; };
 		65524DD1986A37E77A147FC9 /* HTTPTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 53E8040E2C459A442745D324 /* HTTPTransport.swift */; };
+		664348E0E973A9422B1C86CD /* OpenCodeSharedService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 49849ED796CDCE5091A18136 /* OpenCodeSharedService.swift */; };
 		667B35A7AE95C23DA2C7A569 /* DotTrickController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1618DDE37504A73E53F29D5 /* DotTrickController.swift */; };
 		66B9F1CD41EAB57A4E9B5275 /* ChromeLauncher.swift in Sources */ = {isa = PBXBuildFile; fileRef = 632A895FCE893F0DABA5EB65 /* ChromeLauncher.swift */; };
 		676C0BBFA00F29F32A5BFFF2 /* OpenCodeOperationGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 107F41B9F6BA1438B8465F65 /* OpenCodeOperationGate.swift */; };
@@ -207,6 +208,7 @@
 		469DC64B00DCA14FE3D6C2A4 /* CloudSyncPresentation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CloudSyncPresentation.swift; sourceTree = "<group>"; };
 		47524A60EFC92CD85F147545 /* OpenCodeOpenAICredentialVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenCodeOpenAICredentialVerifier.swift; sourceTree = "<group>"; };
 		49259342335BED6B1E4F0C9D /* ChatGPTAuthContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ChatGPTAuthContext.swift; sourceTree = "<group>"; };
+		49849ED796CDCE5091A18136 /* OpenCodeSharedService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OpenCodeSharedService.swift; sourceTree = "<group>"; };
 		4A0441E818BD8B568CBC6AE1 /* MacSystemActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MacSystemActions.swift; sourceTree = "<group>"; };
 		4B7391381874E52F3048629C /* AccountCatalogModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccountCatalogModels.swift; sourceTree = "<group>"; };
 		4B83C451759354D40D65FAC2 /* CodexTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodexTheme.swift; sourceTree = "<group>"; };
@@ -401,6 +403,7 @@
 				7591CAFBBC23ED052EDF1ACC /* OpenCodeOpenAIAuthService.swift */,
 				47524A60EFC92CD85F147545 /* OpenCodeOpenAICredentialVerifier.swift */,
 				107F41B9F6BA1438B8465F65 /* OpenCodeOperationGate.swift */,
+				49849ED796CDCE5091A18136 /* OpenCodeSharedService.swift */,
 				8F39863D2B64EA5F98248247 /* OpenCodeSignInSnapshotStore.swift */,
 				23B2A82D9B5CCD59C292360B /* OpenCodeV2Client.swift */,
 				1F0C740A5ED0A2BB15A75554 /* PlusProfileDataService.swift */,
@@ -774,6 +777,7 @@
 				6078DE1363303B5FF332063B /* OpenCodeOpenAIAuthService.swift in Sources */,
 				BD15AB63D5FA10031B148DA5 /* OpenCodeOpenAICredentialVerifier.swift in Sources */,
 				676C0BBFA00F29F32A5BFFF2 /* OpenCodeOperationGate.swift in Sources */,
+				664348E0E973A9422B1C86CD /* OpenCodeSharedService.swift in Sources */,
 				CC412EF18E07D35C281F957C /* OpenCodeSignInSnapshotStore.swift in Sources */,
 				C094950F063FD50FA5C6D908 /* OpenCodeV2Client.swift in Sources */,
 				73BB12CD8E133AA0E131CC9F /* PhoneSummaryView.swift in Sources */,
@@ -861,13 +865,13 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 36;
 				INFOPLIST_FILE = Sources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.7.12;
+				MARKETING_VERSION = 1.7.13;
 				PRODUCT_BUNDLE_IDENTIFIER = com.linda.CodexPlusBar;
 				SDKROOT = macosx;
 			};
@@ -955,13 +959,13 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 36;
 				INFOPLIST_FILE = Sources/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.7.12;
+				MARKETING_VERSION = 1.7.13;
 				PRODUCT_BUNDLE_IDENTIFIER = com.linda.CodexPlusBar;
 				SDKROOT = macosx;
 			};
@@ -1119,7 +1123,7 @@
 				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 36;
 				DEVELOPMENT_TEAM = 2Z8N5KTWQZ;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1128,7 +1132,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.7.12;
+				MARKETING_VERSION = 1.7.13;
 				PRODUCT_BUNDLE_IDENTIFIER = com.linda.CodexPlusBar;
 				PROVISIONING_PROFILE_SPECIFIER = "CodexPlusBar macOS Development CloudKit";
 				SDKROOT = macosx;
@@ -1211,7 +1215,7 @@
 				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
 				CODE_SIGN_STYLE = Manual;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 35;
+				CURRENT_PROJECT_VERSION = 36;
 				DEVELOPMENT_TEAM = 2Z8N5KTWQZ;
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = YES;
@@ -1220,7 +1224,7 @@
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
-				MARKETING_VERSION = 1.7.12;
+				MARKETING_VERSION = 1.7.13;
 				PRODUCT_BUNDLE_IDENTIFIER = com.linda.CodexPlusBar;
 				PROVISIONING_PROFILE_SPECIFIER = "CodexPlusBar Developer ID CloudKit";
 				SDKROOT = macosx;

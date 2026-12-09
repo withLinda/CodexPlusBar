@@ -28,6 +28,8 @@ macOS 14+ · Apple silicon & Intel · Signed and notarized · [Google Chrome](ht
 
 Finish active work before desktop switching: it closes and reopens the app. Browser sessions and app sign-ins are separate.
 
+**OpenChamber 2.9.1:** [Install CodexPlusBar 1.7.13](#install-from-the-dmg). Finish active OpenChamber work before changing servers. In **OpenChamber → Settings → General → OpenCode Server**, set **OpenCode binary path** to a supported standalone OpenCode 2.x CLI (tested with 2.3.2). Turn on **Use shared OpenCode service** and wait until the server is ready. Then choose **Save current sign-in** or **Repair both** in CodexPlusBar.
+
 ## Choose the right account—and keep it ready
 
 ### See your capacity at a glance
@@ -44,7 +46,7 @@ Finish active work before desktop switching: it closes and reopens the app. Brow
 ### Keep accounts ready to use
 
 - **Check and repair:** **Check sign-ins** verifies OpenChamber logins. **Repair both** sets up or renews both app sign-ins through Chrome; install ChatGPT / Codex and keep OpenChamber running.
-- **Sync OpenChamber logins:** align its OpenAI login list with your Codex profiles. Sync is on by default and can remove surplus logins; turn it off in **Settings** for manual control.
+- **Sync OpenChamber logins:** on supported private servers, sync aligns the OpenAI login list with your Codex profiles and can remove surplus logins. It is unavailable on a shared service so that CLI-only accounts are kept. You can still save, switch, and repair individual profiles.
 - **Organize the details:** labels, links, notes, phone numbers, status tags, optional passwords, and 2FA secrets with copyable TOTP codes. Private fields stay covered until revealed.
 - **Handle larger collections:** bulk-import email/password/2FA rows through **More → Import from Text…**, group by phone number, and track Gmail dot variations in **Email Tools**.
 - **Make it yours:** light, dark, or system appearance; three contrast levels; adjustable dark canvas depth.
@@ -54,13 +56,13 @@ Finish active work before desktop switching: it closes and reopens the app. Brow
 
 ### Install from the DMG
 
-1. [Download the signed CodexPlusBar 1.7.12 DMG (build 35)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.12/CodexPlusBar.dmg). It runs on Apple silicon and Intel Macs with macOS 14 or later.
+1. [Download the signed and notarized CodexPlusBar 1.7.13 DMG (build 36)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.13/CodexPlusBar.dmg). It runs on Apple silicon and Intel Macs with macOS 14 or later.
 2. If CodexPlusBar is running, quit it first. Open the DMG and drag **CodexPlusBar.app** onto the **Applications** shortcut. Choose **Replace** to update an existing copy.
-3. Eject the DMG. In **Applications**, look for the new **Queue** icon: an orange disc on pine green. Open CodexPlusBar and confirm the first-open prompt if shown. Once running, the app lives in the **menu bar**.
+3. Eject the DMG. Open **Applications → CodexPlusBar** and confirm the first-open prompt if shown. The app appears in the **menu bar**. Updating keeps your saved profiles and sign-ins.
 
-**OpenChamber is running but you see “Check unavailable”?** Update using the DMG above. Leave OpenChamber open, then choose **Check sign-ins** in CodexPlusBar. Version 1.7.12 includes the OpenChamber 2.8.0 launcher fix from 1.7.11. “Not checked” does not mean you need to sign in again.
+**OpenChamber is running but you see “Check unavailable”?** With OpenChamber 2.9.1, follow the [shared-service setup](#set-up-app-switching). Keep the desktop app open and retry when the local server is ready. A failed server check does not mean your sign-in has expired.
 
-The [1.7.12 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.12) also includes a fresh [Account Priority 0.3.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.12/expiry-selector.zip) and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.12/SHA256SUMS). To verify both downloads, put all three files in one folder and run `shasum -a 256 -c SHA256SUMS` there. Both filenames should report `OK`.
+The [1.7.13 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.13) also includes a fresh [Account Priority 0.3.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.13/expiry-selector.zip) and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.13/SHA256SUMS). To verify both downloads, put all three files in one folder and run `shasum -a 256 -c SHA256SUMS` there. Both filenames should report `OK`.
 
 **New to automatic switching?** The DMG installs CodexPlusBar; the ZIP installs Account Priority inside OpenChamber. Follow [the extension installation steps](#install-or-update-the-extension-zip) if you want automatic switching. If you already have Account Priority 0.3.0, only the DMG needs updating.
 

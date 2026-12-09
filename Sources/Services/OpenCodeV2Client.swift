@@ -19,14 +19,17 @@ actor OpenCodeV2Client: OpenCodeV2Serving {
     private let directory: URL
     private let session: URLSession
     private let native: OpenCodeCredentialClient
+    private let allowLegacyBridge: Bool
     private var supportsNative: Bool?
     private var nativeLocationReady = false
     private var installed = false
 
-    init(baseURL: URL, authorization: String?, homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser) {
+    init(baseURL: URL, authorization: String?, homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+         allowLegacyBridge: Bool = true) {
         self.baseURL = baseURL
         self.authorization = authorization
-        directory = homeDirectory.appendingPathComponent("Library/Application Support/CodexPlusBar/OpenChamberBridge-v1")
+        self.allowLegacyBridge = allowLegacyBridge
+        directory = allowLegacyBridge ? homeDirectory.appendingPathComponent("Library/Application Support/CodexPlusBar/OpenChamberBridge-v1") : homeDirectory
         native = OpenCodeCredentialClient(baseURL: baseURL, authorization: authorization, directory: directory.path)
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = [:]
@@ -122,7 +125,10 @@ actor OpenCodeV2Client: OpenCodeV2Serving {
 
     private func nativeInventory() async throws -> OpenCodeCredentialInventory? {
         if supportsNative == nil { supportsNative = try await native.supportsStoredCredentials() }
-        guard supportsNative == true else { return nil }
+        guard supportsNative == true else {
+            if !allowLegacyBridge { throw OpenCodeCredentialError.unavailable }
+            return nil
+        }
         if !nativeLocationReady {
             // Provider/integration discovery can otherwise race a cold location.
             _ = try await send(path: "api/plugin", body: nil, status: 200)
@@ -170,7 +176,7 @@ actor OpenCodeV2Client: OpenCodeV2Serving {
     }
 
     private func installBridge() throws {
-        guard !installed else { return }
+        guard allowLegacyBridge, !installed else { return }
         guard let resource = Bundle.main.url(forResource: "codexplusbar-openchamber-v2", withExtension: "mjs") else {
             throw OpenCodeOpenAIAuthError.bridgeUnavailable
         }

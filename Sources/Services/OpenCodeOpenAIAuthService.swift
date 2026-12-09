@@ -67,6 +67,7 @@ enum OpenCodeOpenAIAuthError: LocalizedError, Equatable {
     case invalidCredential, identityMismatch, changedWhileReading, writeFailed
     case localInstanceRequired, ambiguousInstance, environmentOverride, runtimeUnavailable, busy
     case bridgeUnavailable, credentialNotFound
+    case sharedServiceUnavailable, sharedSyncUnavailable
 
     var requiresNewSignIn: Bool {
         switch self {
@@ -88,7 +89,9 @@ enum OpenCodeOpenAIAuthError: LocalizedError, Equatable {
         case .localInstanceRequired: return "Open the local OpenChamber desktop app, then try again."
         case .ambiguousInstance: return "More than one OpenCode process may be using this sign-in store. Close the other instance, then try again."
         case .environmentOverride: return "This OpenChamber instance uses a custom sign-in store that CodexPlusBar does not support."
-        case .runtimeUnavailable: return "CodexPlusBar could not verify OpenChamber’s local server. Check that the local server is ready and that both apps are up to date."
+        case .runtimeUnavailable: return "CodexPlusBar could not verify OpenChamber’s local server. For OpenChamber 2.9, turn on Use shared OpenCode service in Settings → General → OpenCode Server."
+        case .sharedServiceUnavailable: return "OpenChamber has not confirmed a ready shared local service. Check the OpenCode 2.x CLI and the server status in OpenChamber → Settings → General → OpenCode Server."
+        case .sharedSyncUnavailable: return "Automatic login-list sync is unavailable for a shared OpenCode service. Save, switch, or repair individual profiles instead."
         case .bridgeUnavailable: return "Could not access OpenChamber 2’s sign-in service. Check its local OpenAI connection and try again."
         case .credentialNotFound: return "This saved OpenChamber connection no longer exists. Save the account’s current sign-in again."
         case .busy: return "Another OpenChamber sign-in action is still running."

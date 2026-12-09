@@ -15,7 +15,8 @@ actor OpenChamberSyncService: OpenChamberSyncServing {
     private let selector: any SelectorControlling
 
     init(resolveClient: @escaping @Sendable () async throws -> any OpenCodeCredentialServing = {
-        guard let client = try await OpenCodeLocalRuntime.discover().credentials else { throw OpenCodeCredentialError.unavailable }
+        // This pass can delete accounts outside the local catalog, including a CLI user's logins.
+        guard let client = try await OpenCodeLocalRuntime.discover(allowSharedService: false).credentials else { throw OpenCodeCredentialError.unavailable }
         return client
     }, gate: OpenCodeOperationGate = .shared, snapshots: OpenCodeSignInSnapshotStore = .init(),
          stateStore: OpenChamberSyncStateStore = .init(), verifier: any OpenCodeOpenAICredentialVerifying = OpenCodeOpenAICredentialVerifier(),

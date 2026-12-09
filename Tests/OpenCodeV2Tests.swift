@@ -178,6 +178,10 @@ struct OpenCodeV2Tests {
         let url = try #require(URL(string: "http://127.0.0.1:4096/api/info"))
         let response = try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
         #expect(try OpenCodeLocalRuntime.isV2Info(Data(#"{"version":"2.0.15","pid":123}"#.utf8), response: response, processID: 123))
+        #expect(throws: OpenCodeOpenAIAuthError.runtimeUnavailable) {
+            try OpenCodeLocalRuntime.isV2Info(Data(#"{"version":"2.3.2","pid":123}"#.utf8), response: response,
+                                               processID: 123, version: "2.3.1")
+        }
         #expect(try !OpenCodeLocalRuntime.isV2Info(Data("<!doctype html><title>OpenCode</title>".utf8), response: response, processID: 123))
         for body in [#"{"version":"2.0.15","pid":456}"#, #"{"version":"3.0.0","pid":123}"#] {
             #expect(throws: OpenCodeOpenAIAuthError.runtimeUnavailable) {

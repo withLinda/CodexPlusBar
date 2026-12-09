@@ -14,7 +14,8 @@ struct OpenCodeLocalRuntime: Sendable {
         self.credentials = credentials
     }
 
-    static func discover() async throws -> Self {
+    static func discover(allowSharedService: Bool = true,
+                         home: URL = FileManager.default.homeDirectoryForCurrentUser) async throws -> Self {
         // ps/sysctl are blocking system calls; keep them off the main actor and
         // return only the few fields needed to verify this local backend.
         let desktops = await MainActor.run {
@@ -23,8 +24,10 @@ struct OpenCodeLocalRuntime: Sendable {
                     apps[app.processIdentifier] = app.bundleURL?.resolvingSymlinksInPath().path
                 }
         }
-        let discovered = try await Task.detached { try discoverProcess(desktops: desktops) }.value
-        try Task.checkCancellation()
+        return try await discover(desktops: desktops, home: home, allowSharedService: allowSharedService)
+    }
+
+    static func discover(desktops: [Int32: String], home: URL, allowSharedService: Bool = true) async throws -> Self {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.connectionProxyDictionary = [:]
         configuration.httpCookieStorage = nil
@@ -32,15 +35,29 @@ struct OpenCodeLocalRuntime: Sendable {
         configuration.timeoutIntervalForRequest = 5
         let session = URLSession(configuration: configuration, delegate: OpenCodeNoRedirect(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
+        let discovered = try await Task.detached {
+            // Older desktops did not require readable shared-service configuration.
+            // Only the original, independently verified discovery may run without it.
+            if let paths = try? OpenCodeSharedService.DesktopPaths(home: home, environment: ProcessInfo.processInfo.environment),
+               let port = try? OpenCodeSharedService.desktopPort(settings: paths.settings) {
+                guard allowSharedService else { throw OpenCodeOpenAIAuthError.sharedSyncUnavailable }
+                return try await OpenCodeSharedService.location(desktops: desktops, desktopPort: port,
+                                                               paths: paths, home: home, session: session)
+            }
+            return try discoverProcess(desktops: desktops)
+        }.value
+        try Task.checkCancellation()
         var request = URLRequest(url: discovered.baseURL.appendingPathComponent("api/info"))
         request.setValue(discovered.authorization, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         do {
             let (infoData, infoResponse) = try await session.data(for: request)
-            if try isV2Info(infoData, response: infoResponse, processID: discovered.pid) {
+            if try isV2Info(infoData, response: infoResponse, processID: discovered.pid, version: discovered.registeredVersion) {
                 return Self(authURL: discovered.authURL, v2: OpenCodeV2Client(
-                    baseURL: discovered.baseURL, authorization: discovered.authorization
-                ), credentials: OpenCodeCredentialClient(baseURL: discovered.baseURL, authorization: discovered.authorization))
+                    baseURL: discovered.baseURL, authorization: discovered.authorization, homeDirectory: home,
+                    allowLegacyBridge: discovered.registeredVersion == nil
+                ), credentials: OpenCodeCredentialClient(baseURL: discovered.baseURL, authorization: discovered.authorization,
+                                                        directory: home.path))
             }
             // Only the old bundled CLI ever supported the V1 auth-file fallback.
             guard discovered.allowsLegacyHealth else { throw OpenCodeOpenAIAuthError.runtimeUnavailable }
@@ -49,17 +66,21 @@ struct OpenCodeLocalRuntime: Sendable {
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let health = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   health["healthy"] as? Bool == true else { throw OpenCodeOpenAIAuthError.runtimeUnavailable }
-        } catch { throw OpenCodeOpenAIAuthError.runtimeUnavailable }
+        } catch {
+            try Task.checkCancellation()
+            throw discovered.registeredVersion == nil ? OpenCodeOpenAIAuthError.runtimeUnavailable : .sharedServiceUnavailable
+        }
         return Self(authURL: discovered.authURL)
     }
 
     /// V1 serves HTML for unknown routes; a 200 alone is never evidence of V2.
-    static func isV2Info(_ data: Data, response: URLResponse, processID: Int32) throws -> Bool {
+    static func isV2Info(_ data: Data, response: URLResponse, processID: Int32, version: String? = nil) throws -> Bool {
         guard let http = response as? HTTPURLResponse else { throw OpenCodeOpenAIAuthError.runtimeUnavailable }
         if http.statusCode == 404 { return false }
         guard http.statusCode == 200 else { throw OpenCodeOpenAIAuthError.runtimeUnavailable }
         guard let info = try? JSONDecoder().decode(ServerInfo.self, from: data) else { return false }
-        guard info.version.split(separator: ".").first == "2", info.pid == processID else {
+        guard info.version.split(separator: ".").first == "2", info.pid == processID,
+              version == nil || version == info.version else {
             throw OpenCodeOpenAIAuthError.runtimeUnavailable
         }
         return true
@@ -88,6 +109,7 @@ struct OpenCodeLocalRuntime: Sendable {
         let baseURL: URL
         let authorization: String?
         let allowsLegacyHealth: Bool
+        var registeredVersion: String? = nil
     }
 
     struct Registration: Decodable {
