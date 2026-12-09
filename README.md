@@ -28,7 +28,7 @@ macOS 14+ · Apple silicon & Intel · Signed and notarized · [Google Chrome](ht
 
 Finish active work before desktop switching: it closes and reopens the app. Browser sessions and app sign-ins are separate.
 
-**OpenChamber 2.9.1:** [Install CodexPlusBar 1.7.13](#install-from-the-dmg). Finish active OpenChamber work before changing servers. In **OpenChamber → Settings → General → OpenCode Server**, set **OpenCode binary path** to a supported standalone OpenCode 2.x CLI (tested with 2.3.2). Turn on **Use shared OpenCode service** and wait until the server is ready. Then choose **Save current sign-in** or **Repair both** in CodexPlusBar.
+**OpenChamber 2.9.1:** Follow the [shared-service setup](#connect-openchamber-to-the-shared-service) first. In 1.7.14, **Save current sign-in** also gives the verified OpenChamber account your CodexPlusBar profile name. To update a login previously saved as **OpenAI**, select the matching account and profile and save it again. This changes the account row, not the provider heading. No repair is needed.
 
 ## Choose the right account—and keep it ready
 
@@ -56,15 +56,32 @@ Finish active work before desktop switching: it closes and reopens the app. Brow
 
 ### Install from the DMG
 
-1. [Download the signed and notarized CodexPlusBar 1.7.13 DMG (build 36)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.13/CodexPlusBar.dmg). It runs on Apple silicon and Intel Macs with macOS 14 or later.
+1. [Download the signed and notarized CodexPlusBar 1.7.14 DMG (build 37)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.14/CodexPlusBar.dmg). It runs on Apple silicon and Intel Macs with macOS 14 or later.
 2. If CodexPlusBar is running, quit it first. Open the DMG and drag **CodexPlusBar.app** onto the **Applications** shortcut. Choose **Replace** to update an existing copy.
 3. Eject the DMG. Open **Applications → CodexPlusBar** and confirm the first-open prompt if shown. The app appears in the **menu bar**. Updating keeps your saved profiles and sign-ins.
 
-**OpenChamber is running but you see “Check unavailable”?** With OpenChamber 2.9.1, follow the [shared-service setup](#set-up-app-switching). Keep the desktop app open and retry when the local server is ready. A failed server check does not mean your sign-in has expired.
-
-The [1.7.13 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.13) also includes a fresh [Account Priority 0.3.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.13/expiry-selector.zip) and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.13/SHA256SUMS). To verify both downloads, put all three files in one folder and run `shasum -a 256 -c SHA256SUMS` there. Both filenames should report `OK`.
+The [1.7.14 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.14) also includes a fresh [Account Priority 0.3.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.14/expiry-selector.zip) and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.14/SHA256SUMS). To verify both downloads, put all three files in one folder and run `shasum -a 256 -c SHA256SUMS` there. Both filenames should report `OK`.
 
 **New to automatic switching?** The DMG installs CodexPlusBar; the ZIP installs Account Priority inside OpenChamber. Follow [the extension installation steps](#install-or-update-the-extension-zip) if you want automatic switching. If you already have Account Priority 0.3.0, only the DMG needs updating.
+
+### Connect OpenChamber to the shared service
+
+For OpenChamber 2.9.1, the tested configuration is the **standalone OpenCode 2.3.2 CLI** on the same Mac. The CodexPlusBar DMG does not install the CLI.
+
+1. If you need the CLI, download the macOS ZIP for your chip from the [official OpenCode 2.3.2 release](https://github.com/anomalyco/opencode/releases/tag/v2.3.2). Extract `opencode` and keep it in a permanent folder. The examples below assume you placed it at `~/.local/opt/opencode/2.3.2/opencode`; substitute your actual path if different.
+2. Finish any running responses. In Terminal, verify the binary and start its shared service:
+
+   ```bash
+   "$HOME/.local/opt/opencode/2.3.2/opencode" --version
+   "$HOME/.local/opt/opencode/2.3.2/opencode" service start
+   ```
+
+3. After the command prints a local URL, open **OpenChamber → Settings → General → OpenCode Server** and turn on **Use shared OpenCode service**. Automatic binary selection can attach to an already running service. If you specify **OpenCode binary path**, select the same executable and choose **Save + reload**. Wait until the desktop is ready.
+4. Keep OpenChamber open. In CodexPlusBar, choose the matching profile and **Save current sign-in**. OpenChamber may call the server *external*: `127.0.0.1` still means this Mac. The **Add to OpenCode config** button in General is for OpenChamber’s own tools, failover, and session titles. It is not required for Save and does not install Account Priority.
+
+**“Server process exited with code 1” or “could not verify OpenChamber’s local server”?** Check the **full path** in step 2. On the affected Mac, automatic lookup found older CLIs that did not support `serve --service`. Starting 2.3.2 by its full path and then enabling shared mode worked. A running service alone is not enough: OpenChamber must also connect to it. You do not need to renew a sign-in or accept an OpenCode update to complete these steps; do updates after active work is finished.
+
+**“OpenChamber sign-in saved” but the account row still says “OpenAI”?** Open the updated app from Applications and repeat **Save current sign-in** for that account. If the app says the name update wasn’t confirmed, the sign-in is already saved; retry Save when the service is ready. Other account names and the active selection are left alone.
 
 ### Add your first account
 
@@ -98,9 +115,18 @@ For example, an account with **30 days left and 100% weekly quota** beats one wi
 2. If Account Priority is already installed, choose **Pause Auto** and wait for acknowledgement.
 3. [Download expiry-selector.zip](https://github.com/withLinda/CodexPlusBar/releases/latest/download/expiry-selector.zip) and double-click it in Finder to extract the **expiry-selector** folder.
 4. In **OpenChamber → Settings → Extensions**, install or replace the extension by selecting that extracted folder, not the ZIP itself. Approve its plugin and local-service capabilities, then reload the updated extension.
-5. Confirm the installed extension is **0.3.0**. Open **Account Priority**, recheck the accounts and expiry countdowns, disable competing native limit-switch/fallback settings, then explicitly enable or resume Auto.
+5. **Shared service only:** open **Settings → Extensions → Account Priority → Add to global config**. If the page says **In your global OpenCode config**, this step is done. This loads Account Priority for terminal OpenCode sessions too. If you later want to stop automatic selection, pause Auto first; disabling the panel alone does not remove the global plugin entry.
+6. Confirm the installed extension is **0.3.0**. Open **Account Priority**, recheck the accounts and expiry countdowns, disable competing native limit-switch/fallback settings, then explicitly enable or resume Auto.
 
 Repeat the extension update on each Mac where it is installed. Updating the Mac app alone does not update the extension.
+
+**Account Priority says “Unavailable” after switching servers, even after Reconnect?** Check step 5 first. If the extension is already in the global config, the plugin can be listed as active while its local status listener is missing. Finish running responses, then restart the **same shared CLI** once:
+
+```bash
+"$HOME/.local/opt/opencode/2.3.2/opencode" service restart
+```
+
+Reopen the panel, choose **Reconnect** if needed, and check **Native active**. A previously saved **Auto** preference may resume after restart. If the panel connects but the account evidence is stale or missing, keep CodexPlusBar running and choose **Refresh all** in Profile Manager.
 
 **Blocked after updating OpenChamber?** Install **0.3.0** using the steps above if an older extension says “This OpenCode version has not passed compatibility checks.” Recheck alone cannot replace the older plugin. Version 0.3.0 removes that exact-version restriction: compatible future releases work automatically, while missing account APIs, failed hooks, or a disconnected event subscription get a specific explanation. A genuine breaking API change can still require an extension update.
 

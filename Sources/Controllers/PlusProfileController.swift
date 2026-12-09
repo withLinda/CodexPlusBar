@@ -923,7 +923,13 @@ final class PlusProfileController {
         defer { openCodeSwitchingProfileIDs.remove(profileID); syncScheduler.resumeAfterManualOperation(repairedProfileID: saved ? profileID : nil) }
         await syncScheduler.pauseForManualOperation()
         do {
-            let identity = try await openCodeAuthService.saveCurrent(for: profile)
+            let identity: OpenCodeOpenAIIdentity
+            var labelWarning: String?
+            do { identity = try await openCodeAuthService.saveCurrent(for: profile) }
+            catch let error as OpenChamberLabelUpdateError {
+                identity = error.savedIdentity
+                labelWarning = error.localizedDescription
+            }
             // Profile edits/removal can happen while the local backend is checked.
             guard let currentIndex = indexOfProfile(profileID),
                   profiles[currentIndex].profile.provider == profile.provider,
@@ -942,7 +948,8 @@ final class PlusProfileController {
                 profiles[currentIndex] = previous
                 throw OpenCodeOpenAIAuthError.writeFailed
             }
-            openChamberActionStatus = .init(profileID: profileID, message: "OpenChamber sign-in saved.", tone: .success)
+            openChamberActionStatus = .init(profileID: profileID, message: labelWarning ?? "OpenChamber sign-in saved.",
+                                            tone: labelWarning == nil ? .success : .warning)
             openChamberSignInRepairProfileIDs.remove(profileID)
             openChamberUncheckedProfileIDs?.remove(profileID)
             saved = true

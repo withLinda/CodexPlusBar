@@ -99,6 +99,14 @@ enum OpenCodeOpenAIAuthError: LocalizedError, Equatable {
     }
 }
 
+/// The native snapshot and its binding are already durable; only the display name is unconfirmed.
+struct OpenChamberLabelUpdateError: LocalizedError {
+    let savedIdentity: OpenCodeOpenAIIdentity
+    var errorDescription: String? {
+        "OpenChamber sign-in saved. The account name update wasn’t confirmed. Use Save current sign-in again to retry."
+    }
+}
+
 struct OpenCodeOpenAISwitchError: LocalizedError {
     enum Recovery: Equatable, Sendable {
         case unchanged, restored, currentSignInRefreshed, changedExternally, rollbackFailed
@@ -211,6 +219,11 @@ actor OpenCodeOpenAIAuthService: OpenCodeOpenAIAuthServing {
                 }
                 try validate(identity, for: profile)
                 try snapshots.saveNative(current, identity: identity)
+                if current.label != profile.label {
+                    // Use the saved ID even if Auto selects another account during the request.
+                    do { try await client.rename(id: current.id, label: profile.label) }
+                    catch { throw OpenChamberLabelUpdateError(savedIdentity: identity) }
+                }
                 return identity
             }
         }

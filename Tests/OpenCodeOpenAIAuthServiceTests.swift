@@ -3,6 +3,31 @@ import Testing
 @testable import CodexPlusBar
 
 struct OpenCodeOpenAIAuthServiceTests {
+    @Test func saveRenamesOnlyTheVerifiedNativeAccount() async throws {
+        let fixture = try SyncServiceFixture(); defer { fixture.remove() }
+        var active = try nativeCredential("work", active: true)
+        let personal = try nativeCredential("personal")
+        var profile = try syncProfile(active)
+        profile.label = "Work profile"
+        active.label = "OpenAI"
+        let client = SyncTestClient([active, personal])
+        let service = OpenCodeOpenAIAuthService(homeDirectory: fixture.home, resolveRuntime: {
+            OpenCodeLocalRuntime(authURL: fixture.home.appendingPathComponent("auth.json"), credentials: client)
+        }, operationGate: .init())
+
+        await #expect(throws: OpenCodeOpenAIAuthError.identityMismatch) {
+            _ = try await service.saveCurrent(for: syncProfile(personal))
+        }
+        #expect(await client.operations.isEmpty)
+        let identity = try await service.saveCurrent(for: profile)
+        _ = try await service.saveCurrent(for: profile)
+        var renamed = active
+        renamed.label = "Work profile"
+        #expect(await client.entries == [renamed, personal])
+        #expect(await client.operations == ["rename:" + active.id])
+        #expect(try fixture.snapshots.binding(identity: identity) == active.id)
+    }
+
     @Test func selectorRestartDuringVerificationPreventsLocalCredentialWrite() async throws {
         let fixture = try OpenCodeAuthFixture(); defer { fixture.remove() }
         let target = try fixture.auth("target"), original = try fixture.auth("original")

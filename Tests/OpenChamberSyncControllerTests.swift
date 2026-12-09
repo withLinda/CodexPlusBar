@@ -4,6 +4,37 @@ import Testing
 
 @MainActor
 struct OpenChamberSyncControllerTests {
+    @Test func unconfirmedRenameStillLinksTheSavedSignIn() async throws {
+        let fixture = ControllerSyncFixture(); defer { fixture.remove() }
+        let home = fixture.directory
+        var account = try nativeCredential("work", active: true)
+        var profile = try syncProfile(account)
+        profile.openCodeOpenAIAccount = nil
+        account.label = "OpenAI"
+        try fixture.store.saveProfiles([profile])
+        let entries = try JSONEncoder().encode(NativeEnvelope(data: [account]))
+        let client = OpenCodeCredentialClient(baseURL: URL(string: "http://127.0.0.1:4321")!, authorization: nil,
+                                              request: { request in
+            switch request.url?.path {
+            case "/openapi.json": return (nativeCapabilityFixture(), nativeResponse(request, 200))
+            case "/api/integration/openai":
+                return (Data(#"{"data":{"id":"openai","connections":[{"type":"credential","id":"cred_work"}]}}"#.utf8), nativeResponse(request, 200))
+            case "/api/credential": return (entries, nativeResponse(request, 200))
+            case "/api/credential/cred_work" where request.httpMethod == "PATCH": throw URLError(.timedOut)
+            default: throw URLError(.unsupportedURL)
+            }
+        })
+        let service = OpenCodeOpenAIAuthService(homeDirectory: home, resolveRuntime: {
+            .init(authURL: home.appendingPathComponent("auth.json"), credentials: client)
+        }, operationGate: .init())
+        let controller = fixture.controller(RecordingSyncService(), auth: service)
+        await controller.saveOpenChamberAuth(profileID: profile.id)
+        let identity = try account.openAIIdentity()
+        #expect(try fixture.store.loadProfiles().first?.openCodeOpenAIAccount == identity)
+        #expect(try OpenCodeSignInSnapshotStore(homeDirectory: home).loadNativeValue(identity: identity) == account.value)
+        #expect(controller.openChamberActionStatus?.tone == .warning)
+    }
+
     @Test func verifiedCheckClearsOnlyItsOwnPublishedSyncWarning() async throws {
         let f = ControllerSyncFixture(); defer { f.remove() }
         let a = try syncProfile(nativeCredential("alpha")), b = try syncProfile(nativeCredential("beta"))

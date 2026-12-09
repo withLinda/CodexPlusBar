@@ -123,6 +123,11 @@ struct OpenCodeSharedServiceTests {
         let identity = try original.openAIIdentity()
         #expect(profile.openCodeOpenAIAccount?.matches(identity) == true)
         #expect(try snapshots.loadNativeValue(identity: identity) == original.value)
+        let savedAccounts = try await client.inventory()
+        var expected = original
+        expected.label = profile.label
+        #expect(savedAccounts.openAI == [expected])
+        #expect(savedAccounts.entries.contains(otherProvider))
         let fresh = try CodexSignIn(data: CodexSignInFixture.data(refresh: "fixture-rotated"))
         let repair = OpenChamberRepairInstaller(resolveClient: { client }, snapshots: snapshots, verifier: SyncTestVerifier(),
                                                 gate: .init(), selector: MaintenanceTestControl(state: .paused))

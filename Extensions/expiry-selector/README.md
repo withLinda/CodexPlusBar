@@ -43,7 +43,7 @@ The historical acceptance archive was `output/expiry-selector-0.1.0.zip`; `docs/
 ## Install and operate (requires user authorization)
 
 1. Record the selected native account and the current OpenChamber native limit-switch/fallback settings.
-2. Install the verified `dist/` folder through **Settings → Extensions**. Approve its plugin and local service capabilities. First installation starts paused.
+2. Install the verified `dist/` folder (or the extracted `expiry-selector/` release folder) through **Settings → Extensions**. Approve its plugin and local service capabilities. On a shared local OpenCode service, open **Settings → Extensions → Account Priority** and choose **Add to global config**. The similarly named button in General is for OpenChamber’s own plugin. First installation starts paused; an existing Auto preference can resume when the plugin loads.
 3. Open **Account Priority**. Confirm paused status and the expected identity-linked accounts and observation freshness.
 4. Disable competing native limit switching/fallback intentionally. Auto requires the `openchamber-limit-failover` plugin to be absent in every attached location, including when another provider's settings keep it loaded. This extension never changes those settings.
 5. Enable Auto only after confirming the mapping. Controls wait for acknowledgement; a timed-out control is unconfirmed, not proof it failed. Retry the same operation's acknowledgement.
@@ -52,9 +52,9 @@ Before native **Use**, click **Pause Auto**, wait for acknowledgement, then use 
 
 ## Unload and rollback
 
-Pause and wait for acknowledgement, then disable/remove the extension through Settings. Restore the prior native selected account and prior limit-switch/fallback settings using native controls. Verify a normal request. Do not remove credentials or profiles. Re-enable only when requested.
+Pause and wait for acknowledgement. If you added Account Priority to the shared service’s global config, remove that plugin entry on the **Plugins** page as well: turning off the OpenChamber extension alone leaves the global plugin enabled. Then disable/remove the extension through Settings. Restore the prior native selected account and prior limit-switch/fallback settings using native controls. Verify a normal request. Do not remove credentials or profiles. Re-enable only when requested.
 
-The panel's service is a status/control bridge. Closing it or a service crash does not stop the plugin's coordinator. Disabling/removing the extension unloads its hooks and drains pending native work before releasing its listener. The fixed control port is `127.0.0.1:53971`; a collision blocks Auto rather than choosing another port.
+The panel's service is a status/control bridge. Closing it or a service crash does not stop the plugin's coordinator. Unloading the plugin drains pending native work before releasing its listener. The fixed control port is `127.0.0.1:53971`; a collision blocks Auto rather than choosing another port. If the panel still says **Unavailable** after adding the plugin to global config and reconnecting, finish active responses and restart the shared service once with the same CLI that started it. Reopen the panel and verify **Native active**. See the [shared-service troubleshooting steps](https://github.com/withLinda/CodexPlusBar#install-or-update-the-extension-zip).
 
 Private files: `~/.codexplusbar-selector/runtime.json` (live epoch/bearer; removed on clean shutdown), `state.json` (paused/Auto preference, cooldowns, bounded redacted history). Both are 0600 inside a 0700 directory. Preferences/history may remain after removal. No OAuth credentials are kept there.
 

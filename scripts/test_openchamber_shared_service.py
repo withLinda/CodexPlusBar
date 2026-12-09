@@ -82,7 +82,8 @@ def test(cli, home):
            "SHELL": "/bin/sh", "OPENCODE_CONFIG_PROJECT_DISABLE": "1", "OPENCODE_DISABLE_MODELS_FETCH": "1",
            "OPENCHAMBER_DATA_DIR": str(desktop),
            **{f"XDG_{key}_HOME": str(home / key.lower()) for key in ("STATE", "CACHE", "CONFIG", "DATA")}}
-    with child([cli, "serve", "--service"], env, home) as daemon:
+    # The user's live shared service may already own the default port.
+    with child([cli, "serve", "--service", "--port", "0"], env, home) as daemon:
         record = wait_for(daemon, lambda: json.loads((home / "state/opencode/service.json").read_bytes()), "service registration")
         origin = urlsplit(record["url"])
         assert record["pid"] == daemon.pid and origin.hostname == "127.0.0.1"
