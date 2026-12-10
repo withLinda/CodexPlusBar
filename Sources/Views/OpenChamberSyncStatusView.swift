@@ -2,7 +2,6 @@ import SwiftUI
 
 struct OpenChamberSyncStatusView: View {
     @Environment(\.codexThemeRefreshContext) private var themeContext
-    @AppStorage(OpenChamberSyncPreference.enabledKey) private var enabled = OpenChamberSyncPreference.defaultEnabled
     let message: String
     let isSyncing: Bool
     let syncNow: () -> Void
@@ -21,7 +20,10 @@ struct OpenChamberSyncStatusView: View {
                     .foregroundStyle(CodexStatusTone.critical.foregroundColor)
                     .accessibilityHidden(true)
             }
-            Text(checkMessage ?? (enabled ? message : "OpenChamber automatic sync is off."))
+            VStack(alignment: .leading, spacing: 2) {
+                if let checkMessage { Text(checkMessage) }
+                Text(message)
+            }
                 .font(ProfileManagerTypography.small)
                 .foregroundStyle(CodexTheme.palette(for: themeContext.preset).supportText.color)
                 .fixedSize(horizontal: false, vertical: true)
@@ -38,7 +40,7 @@ struct OpenChamberSyncStatusView: View {
             .help("Verify every saved OpenChamber sign-in without switching accounts.")
             Button("Sync now", systemImage: "arrow.triangle.2.circlepath", action: syncNow)
                 .buttonStyle(CodexQuietButtonStyle())
-                .disabled(!enabled || isSyncing || isBusy || checkProgress != nil)
+                .disabled(isSyncing || isBusy || checkProgress != nil)
                 .fixedSize()
                 .accessibilityLabel("Sync OpenChamber now")
         }

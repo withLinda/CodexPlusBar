@@ -153,6 +153,18 @@ struct OpenCodeSharedServiceTests {
         let inactive = try #require(final.openAI.first { !$0.active })
         #expect(try inactive.value.auth().refresh == renewed.refreshToken)
         #expect(try snapshots.loadNativeValue(identity: identity) == inactive.value)
+        let sync = OpenChamberSyncService(resolveClient: { allowShared in
+            let discovered = try await OpenCodeLocalRuntime.discover(desktops: desktop, home: fixtureHome, allowSharedService: allowShared)
+            return try #require(discovered.credentials)
+        }, gate: .init(), snapshots: snapshots, stateStore: .init(fileURL: home.appendingPathComponent("sync.json")),
+           selector: MaintenanceTestControl(state: .auto))
+        let catalog = OpenChamberSyncCatalog(generation: 1, profiles: [], isTrusted: true,
+            nativeSelectionProtection: .init(explicitlyRemoved: [identity]), isUserInitiated: true)
+        _ = try await sync.reconcile(catalog: catalog, isCurrent: { _ in true })
+        let synced = try await client.inventory()
+        #expect(synced.entries.count == 2)
+        #expect(synced.entries.contains(otherProvider))
+        #expect(synced.openAI == [selected])
         await #expect(throws: OpenCodeOpenAIAuthError.sharedSyncUnavailable) {
             try await OpenCodeLocalRuntime.discover(allowSharedService: false, home: fixtureHome)
         }

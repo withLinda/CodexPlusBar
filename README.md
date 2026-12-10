@@ -16,7 +16,7 @@ The screenshots show sample accounts in CodexPlusBar 1.6.1 and Account Priority 
 
 ### Install from the DMG
 
-1. [Download the signed and notarized CodexPlusBar 1.7.15 DMG (build 38)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.15/CodexPlusBar.dmg).
+1. [Download the signed and notarized CodexPlusBar 1.7.16 DMG (build 39)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.16/CodexPlusBar.dmg). The same download works on Apple silicon and Intel Macs.
 2. If CodexPlusBar is open, quit the app. To quit without the menu bar icon, press **⌘Q** in the CodexPlusBar window. You can open this window from **Applications**.
 3. Open the DMG.
 4. Drag **CodexPlusBar.app** onto the **Applications** shortcut. If Finder asks you to replace an existing copy, select **Replace**.
@@ -27,7 +27,7 @@ The update keeps your profiles and saved sign-ins. If you update from a version 
 
 The DMG contains the Mac app. For automatic account selection in OpenChamber, [install the Account Priority extension](#install-or-update-the-extension-zip). If you already have Account Priority 0.3.0, update only the Mac app.
 
-**Optional: Check the downloads.** The [1.7.15 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.15) includes the DMG, the [Account Priority 0.3.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.15/expiry-selector.zip), and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.15/SHA256SUMS).
+**Optional: Check the downloads.** The [1.7.16 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.16) includes the DMG, the [Account Priority 0.3.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.16/expiry-selector.zip), and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.16/SHA256SUMS).
 
 1. Put all three files in the same folder.
 2. In Terminal, run this command from that folder:
@@ -73,7 +73,7 @@ In this configuration, OpenChamber and the OpenCode command-line interface (CLI)
 
 | Component | Tested version |
 | --- | --- |
-| CodexPlusBar | 1.7.15 (build 38) |
+| CodexPlusBar | 1.7.16 (build 39) |
 | OpenChamber | 2.9.1 |
 | Standalone OpenCode CLI | 2.5.1 |
 | Account Priority (optional) | 0.3.0 |
@@ -168,9 +168,9 @@ The percentages show how much quota **remains**. A quota reset does not change t
 
 ## Manage profiles and sign-ins
 
-- **Check sign-ins** checks the saved OpenChamber sign-ins.
+- **Check sign-ins** checks saved OpenChamber sign-ins. If OpenChamber is still loading its OpenAI account list, the check retries briefly. “Not checked” does not mean the sign-in expired.
 - **Repair both** uses Chrome to set up or renew the two app sign-ins. Install ChatGPT / Codex first. Keep OpenChamber open during the repair.
-- **Sync OpenChamber logins** makes the list of OpenAI sign-ins match your Codex profiles on a supported private server. It can remove extra sign-ins. On a shared service, CodexPlusBar disables this function to keep accounts that you use only in the CLI. You can still save, switch, or repair one profile at a time.
+- **Sync now** restores missing saved OpenAI sign-ins and updates their names on a supported private or shared service. It removes a sign-in only if this Mac recorded you deleting the linked profile in CodexPlusBar and no remaining profile uses that account. CLI-only accounts and old accounts without a deletion record stay. Signing in again through the CLI after cleanup does not repeat the old deletion. If a running session blocks cleanup, click **Sync now** again when it ends. You can use **Sync now** with automatic sync off. Background sync is for private servers only.
 - **Profile details:** You can store labels, links, notes, phone numbers, status tags, passwords, and two-factor authentication (2FA) secrets. You can copy a time-based one-time password (TOTP). The app hides private fields until you choose to show them.
 - **Import:** Use **More → Import from Text…** to import rows with an email address, a password, and a 2FA secret. You can group profiles by phone number. Use **Email Tools** to track Gmail addresses that differ only in the positions of the dots.
 - **Appearance:** Select light, dark, or system appearance. You can select one of three contrast levels. In dark appearance, you can also change the background darkness.
@@ -211,7 +211,7 @@ The first rule also requires available five-hour quota. An unknown weekly quota 
 
 The global plugin also applies to OpenCode sessions in Terminal. All OpenChamber sessions use the same selected account. Before you use the native **Use** control or disable the panel, pause **Auto**. If you disable only the panel, the global plugin entry stays in the configuration.
 
-After CodexPlusBar checks, switches, or repairs a sign-in, Auto stays paused until you resume it. Update the extension on each Mac that uses it. An update to the Mac app does not update the extension.
+After you use **Sync now**, check sign-ins, switch, or repair a sign-in, Auto stays paused until you resume it. Update the extension on each Mac that uses it. An update to the Mac app does not update the extension.
 
 ### Account Priority troubleshooting
 

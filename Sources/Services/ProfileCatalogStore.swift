@@ -10,9 +10,11 @@ struct ProfileCatalogLoadResult {
 struct NativeSelectionProtection: Codable, Equatable, Sendable {
     var cloudRemovalObserved = false
     var explicitlyRemoved: [OpenCodeOpenAIIdentity] = []
+    // Older deletion records have no event ID. Their first cleanup still runs once.
+    var removalEvents: [String: UUID]?
 
-    func protects(_ identity: OpenCodeOpenAIIdentity) -> Bool {
-        cloudRemovalObserved && !explicitlyRemoved.contains { $0.matches(identity) }
+    func recordsRemoval(of identity: OpenCodeOpenAIIdentity) -> Bool {
+        explicitlyRemoved.contains { $0.matches(identity) }
     }
 }
 
@@ -81,9 +83,12 @@ struct ProfileCatalogStore {
             // A relinked identity removed remotely is protected again. Unrelated
             // deferred local removals retain their explicit authorization.
             next.explicitlyRemoved.removeAll { old in cloudRemovedIdentities.contains { $0.matches(old) } }
+            for identity in cloudRemovedIdentities { next.removalEvents?.removeValue(forKey: identity.storageKey) }
         }
-        for identity in explicitlyRemoved where !next.explicitlyRemoved.contains(where: { $0.matches(identity) }) {
-            next.explicitlyRemoved.append(identity)
+        for identity in explicitlyRemoved {
+            if !next.recordsRemoval(of: identity) { next.explicitlyRemoved.append(identity) }
+            if next.removalEvents == nil { next.removalEvents = [:] }
+            next.removalEvents?[identity.storageKey] = UUID()
         }
         if next != previous {
             let bytes = try JSONEncoder().encode(next)

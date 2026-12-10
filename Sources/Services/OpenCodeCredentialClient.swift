@@ -1,11 +1,12 @@
 import Foundation
 
 enum OpenCodeCredentialError: LocalizedError, Equatable {
-    case unavailable, invalidResponse, unsupportedMethod
+    case unavailable, invalidResponse, unsupportedMethod, integrationNotReady
     var errorDescription: String? {
         switch self {
         case .unavailable: "CodexPlusBar could not access OpenChamber’s local account service. Check that both apps are up to date, then retry."
         case .invalidResponse: "OpenChamber’s account list could not be verified. Try again when the list is ready."
+        case .integrationNotReady: "OpenChamber’s OpenAI account list is not ready. Try again in a moment."
         case .unsupportedMethod: "An OpenChamber sign-in uses an unsupported login method. Automatic removal is paused."
         }
     }
@@ -96,8 +97,12 @@ protocol OpenCodeCredentialServing: Sendable {
     func create(id: String, label: String, value: OpenCodeCredentialValue, activate: Bool) async throws -> OpenCodeStoredCredential
     func rename(id: String, label: String) async throws
     func activate(id: String) async throws
-    func remove(id: String) async throws
+    func remove(id: String, beforeRemoval: @Sendable () async throws -> Void) async throws
     func hasRunningSessions() async throws -> Bool
+}
+
+extension OpenCodeCredentialServing {
+    func remove(id: String) async throws { try await remove(id: id, beforeRemoval: {}) }
 }
 
 actor OpenCodeCredentialClient: OpenCodeCredentialServing {
@@ -131,17 +136,7 @@ actor OpenCodeCredentialClient: OpenCodeCredentialServing {
 
     func inventory() async throws -> OpenCodeCredentialInventory {
         try await capabilities()
-        let integration: Envelope<Integration>
-        do {
-            let bytes = try await send("api/integration/openai", detectColdLocation: true)
-            integration = try decode(Envelope<Integration>.self, bytes)
-        } catch is MissingOpenAIIntegration {
-            // A new location can answer 404 before its built-in OpenAI plugin is ready.
-            // Wait on the same readiness routes as the V2 client, then retry the GET once.
-            _ = try await send("api/plugin")
-            _ = try await send("api/integration")
-            integration = try await get("api/integration/openai")
-        }
+        let integration = try await openAIIntegration()
         let credentials: Envelope<[OpenCodeStoredCredential]> = try await get("api/credential")
         guard integration.data.id == "openai" else { throw OpenCodeCredentialError.invalidResponse }
         let ids = try integration.data.connections.filter { $0.type == "credential" }.map {
@@ -180,9 +175,10 @@ actor OpenCodeCredentialClient: OpenCodeCredentialServing {
         try Self.validate(id)
         _ = try await send("api/credential/\(id)/activate", method: "POST", body: Data("{}".utf8), status: 204)
     }
-    func remove(id: String) async throws {
+    func remove(id: String, beforeRemoval: @Sendable () async throws -> Void) async throws {
         try await SelectorMaintenanceContext.check()
         try Self.validate(id)
+        try await beforeRemoval()
         _ = try await send("api/credential/\(id)", method: "DELETE", status: 204)
     }
     func hasRunningSessions() async throws -> Bool {
@@ -231,6 +227,24 @@ actor OpenCodeCredentialClient: OpenCodeCredentialServing {
     }
     private struct MissingOpenAIIntegration: Error {}
     private struct IntegrationFailure: Decodable { let _tag: String; let integrationID: String }
+
+    private func openAIIntegration() async throws -> Envelope<Integration> {
+        func load() async throws -> Envelope<Integration> {
+            try decode(Envelope<Integration>.self, await send("api/integration/openai", detectColdLocation: true))
+        }
+        do { return try await load() }
+        catch is MissingOpenAIIntegration {
+            _ = try await send("api/plugin")
+            _ = try await send("api/integration")
+        }
+        // OpenCode can finish listing integrations before its OpenAI plugin is registered.
+        for delay in [0, 150, 350, 750, 1500] {
+            try await Task.sleep(for: .milliseconds(delay))
+            do { return try await load() }
+            catch is MissingOpenAIIntegration { continue }
+        }
+        throw OpenCodeCredentialError.integrationNotReady
+    }
 
     private func send(_ path: String, method: String = "GET", body: Data? = nil, status: Int = 200,
                       detectColdLocation: Bool = false) async throws -> Data {

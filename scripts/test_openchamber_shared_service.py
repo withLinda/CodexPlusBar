@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the shared-service Save/Repair test with a disposable OpenCode data store.
+"""Run shared-service save, repair, and manual sync tests with a disposable OpenCode data store.
 
 Usage: python3 scripts/test_openchamber_shared_service.py /absolute/path/to/opencode
 Requires OpenCode 2.x and a running /Applications/OpenChamber.app. Its installed
@@ -125,7 +125,8 @@ def test(cli, home):
             test_env = {**os.environ, "TEST_RUNNER_SHARED_SERVICE_FIXTURE": marker,
                         "TEST_RUNNER_SHARED_SERVICE_HOME": str(home)}
             suites = ("OpenCodeSharedServiceTests", "OpenCodeOpenAIAuthServiceTests", "OpenCodeCredentialClientTests",
-                      "OpenCodeV2Tests", "AppSignInRepairTests", "AppSignInRepairControllerTests")
+                      "OpenCodeV2Tests", "AppSignInRepairTests", "AppSignInRepairControllerTests",
+                      "OpenChamberSyncPlannerTests", "OpenChamberSyncServiceTests", "OpenChamberSyncControllerTests")
             run = subprocess.run(["xcodebuild", "test", "-project", "CodexPlusBar.xcodeproj", "-scheme", "CodexPlusBar",
                 "-destination", "platform=macOS,arch=arm64", "-derivedDataPath", "build/DerivedData/openchamber-discovery",
                 "-parallel-testing-enabled", "NO", *["-only-testing:CodexPlusBarTests/" + suite for suite in suites]],

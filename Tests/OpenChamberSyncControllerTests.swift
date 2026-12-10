@@ -4,6 +4,56 @@ import Testing
 
 @MainActor
 struct OpenChamberSyncControllerTests {
+    @Test func automaticSharedServiceRefusalKeepsManualResult() async throws {
+        let f = ControllerSyncFixture(); defer { f.remove() }
+        let scheduler = OpenChamberSyncScheduler(service: SharedSyncWithRunningSession(), defaults: f.defaults)
+        scheduler.update(profiles: [], trusted: true)
+        await scheduler.syncNow(userInitiated: true)
+        await scheduler.syncNow()
+        #expect(scheduler.result?.deferredActiveRemoval == true)
+        #expect(scheduler.message?.contains("running sessions") == true)
+    }
+
+    @Test func manualSharedSyncUsesSavedDeletionAfterRestartWithAutomaticSyncOff() async throws {
+        let f = ControllerSyncFixture(); defer {
+            f.remove()
+            try? FileManager.default.removeItem(at: f.store.nativeSelectionDirectory)
+        }
+        f.defaults.set(false, forKey: OpenChamberSyncPreference.enabledKey)
+        let removed = try nativeCredential("removed")
+        let cli = try nativeCredential("cli", active: true)
+        let profile = try syncProfile(removed)
+        try f.store.saveProfiles([profile])
+        let beforeRestart = f.controller(RecordingSyncService())
+        await beforeRestart.removeProfile(id: profile.id)
+
+        let native = SyncTestClient([removed, cli])
+        let service = OpenChamberSyncService(resolveClient: { allowShared in
+            guard allowShared else { throw OpenCodeOpenAIAuthError.sharedSyncUnavailable }
+            return native
+        }, gate: .init(), snapshots: .init(homeDirectory: f.directory),
+           stateStore: .init(fileURL: f.directory.appendingPathComponent("sync.json")),
+           selector: MaintenanceTestControl(state: .auto))
+        let controller = PlusProfileController(catalogStore: f.store, dataService: SyncControllerDataService(),
+            syncService: service, syncDefaults: f.defaults, autoStart: false)
+        await controller.syncOpenChamberNow()
+        #expect(controller.openChamberSyncResult != nil)
+        #expect(await native.entries == [cli])
+        #expect(await native.operations == ["remove:cred_removed"])
+
+        // A second explicit deletion of a re-linked account is a new cleanup request.
+        let later = OpenCodeStoredCredential(id: "cred_later", integrationID: "openai", label: removed.label,
+                                             active: false, value: removed.value)
+        await native.append(later)
+        try f.store.saveProfiles([try syncProfile(later)])
+        let relaunched = PlusProfileController(catalogStore: f.store, dataService: SyncControllerDataService(),
+            syncService: service, syncDefaults: f.defaults, autoStart: false)
+        let relinkedID = try #require(relaunched.profiles.first?.id)
+        await relaunched.removeProfile(id: relinkedID)
+        await relaunched.syncOpenChamberNow()
+        #expect(await native.entries == [cli])
+    }
+
     @Test func unconfirmedRenameStillLinksTheSavedSignIn() async throws {
         let fixture = ControllerSyncFixture(); defer { fixture.remove() }
         let home = fixture.directory
@@ -228,6 +278,13 @@ struct OpenChamberSyncControllerTests {
         await clock.advance(interval: 60)
         await service.waitFor(count: before + 2)
         scheduler.stop()
+    }
+}
+
+private struct SharedSyncWithRunningSession: OpenChamberSyncServing {
+    func reconcile(catalog: OpenChamberSyncCatalog, isCurrent: @escaping @Sendable (UInt64) async -> Bool) async throws -> OpenChamberSyncResult {
+        guard catalog.isUserInitiated else { throw OpenCodeOpenAIAuthError.sharedSyncUnavailable }
+        return .init(matchedCount: 0, totalCount: 0, needsSignInProfileIDs: [], pendingCredentialCount: 0, deferredActiveRemoval: true)
     }
 }
 

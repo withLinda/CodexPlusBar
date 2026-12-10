@@ -104,17 +104,21 @@ struct OpenChamberSyncIntegrationTests {
         var profileB = try syncProfile(b); profileB.sortOrder = 1
         var missing = try syncProfile(nativeCredential("nativemissing")); missing.openCodeOpenAIAccount = nil; missing.sortOrder = 2
         var profiles = [profileA, profileB, missing]
-        let service = OpenChamberSyncService(resolveClient: { client }, gate: .init(), snapshots: fixture.snapshots,
+        let service = OpenChamberSyncService(resolveClient: { _ in client }, gate: .init(), snapshots: fixture.snapshots,
                                             stateStore: fixture.state, verifier: SyncTestVerifier(), selector: SelectorControlClient(homeDirectory: fixture.home, connectionRefused: { true }))
-        func catalog() -> OpenChamberSyncCatalog { .init(generation: 1, profiles: profiles, isTrusted: true) }
+        var removed = try [old.openAIIdentity()]
+        func catalog() -> OpenChamberSyncCatalog {
+            .init(generation: 1, profiles: profiles, isTrusted: true, nativeSelectionProtection: .init(explicitlyRemoved: removed))
+        }
         let first = try await service.reconcile(catalog: catalog(), isCurrent: { _ in true })
         #expect(first.matchedCount == 2)
         #expect(first.needsSignInProfileIDs == [missing.id])
         let entries = try await otherLocation.inventory().oauth
-        #expect(entries.count == 2)
+        #expect(entries.count == 3)
+        #expect(entries.contains { $0.id == "cred_nativeduplicate" })
         #expect(entries.first(where: \.active)?.id == a.id)
         #expect(entries.first(where: { $0.id == a.id })?.label == "Friendly Alpha")
-        #expect(entries.first(where: { $0.id != a.id })?.value == b.value)
+        #expect(entries.contains { $0.value == b.value })
         _ = try await service.reconcile(catalog: catalog(), isCurrent: { _ in true })
         #expect(try await client.inventory().oauth.sorted { $0.id < $1.id } == entries.sorted { $0.id < $1.id })
 
@@ -129,8 +133,9 @@ struct OpenChamberSyncIntegrationTests {
         profiles.append(added)
         let captured = try await service.reconcile(catalog: catalog(), isCurrent: { _ in true })
         #expect(captured.matchedCount == 3 && captured.pendingCredentialCount == 0)
-        #expect(try await client.inventory().oauth.count == 3)
+        #expect(try await client.inventory().oauth.count == 4)
 
+        removed += profiles.compactMap(\.openCodeOpenAIAccount)
         profiles = []
         _ = try await service.reconcile(catalog: catalog(), isCurrent: { _ in true })
         #expect(try await otherLocation.inventory().oauth.isEmpty)

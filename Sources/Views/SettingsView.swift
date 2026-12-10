@@ -74,7 +74,7 @@ struct CodexSettingsView: View {
                         Text("Automatically sync OpenChamber")
                             .font(ProfileManagerTypography.bodyStrong)
                     }
-                    Text("Keep OpenChamber's OpenAI logins matched to your saved Codex profiles, including removals.")
+                    Text("Sync a private OpenChamber server automatically. For a shared service, use Sync now. Only sign-ins you removed in CodexPlusBar are cleaned up.")
                         .font(ProfileManagerTypography.small)
                         .foregroundStyle(CodexTheme.mutedText)
                         .fixedSize(horizontal: false, vertical: true)

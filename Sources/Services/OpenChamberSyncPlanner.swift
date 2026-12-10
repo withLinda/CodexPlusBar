@@ -16,6 +16,7 @@ struct OpenChamberSyncCatalog: Sendable {
     let profiles: [PlusProfile]
     let isTrusted: Bool
     var nativeSelectionProtection = NativeSelectionProtection()
+    var isUserInitiated = false
 }
 
 struct OpenChamberSyncAccount: Equatable, Sendable {
@@ -47,7 +48,6 @@ enum OpenChamberSyncPlanner {
         guard catalog.isTrusted else { throw OpenChamberSyncError.catalogUnavailable }
         guard state.hasBaseline, Set(accounts.map(\.id)).count == accounts.count else { throw OpenChamberSyncError.stateUnavailable }
         var plan = OpenChamberSyncPlan()
-        var retained: Set<String> = []
         var chosen: [String: String] = [:]
         for profile in catalog.profiles.filter({ $0.provider == .codex }).sorted(by: { $0.sortOrder < $1.sortOrder }) {
             guard let identity = profile.openCodeOpenAIAccount else {
@@ -62,15 +62,23 @@ enum OpenChamberSyncPlanner {
             }
             guard let account = matching.first else { plan.restoreProfileIDs.append(profile.id); continue }
             chosen[identity.storageKey] = account.id
-            retained.insert(account.id)
             plan.bindings[profile.id] = account.id
             if plan.replacementActiveID == nil { plan.replacementActiveID = account.id }
             if profile.label != account.label { plan.renames[account.id] = profile.label }
         }
-        for account in accounts where !retained.contains(account.id) {
-            if let since = state.pendingSince[account.id], now.timeIntervalSince(since) < 900 {
+        // A missing profile or an old snapshot is not a deletion record. A current
+        // profile wins even if a previous profile with the same identity was removed.
+        for account in accounts where chosen[account.identity.storageKey] == nil {
+            let key = account.identity.storageKey
+            if catalog.nativeSelectionProtection.recordsRemoval(of: account.identity),
+               let removal = state.removalTargets?[key],
+               removal.event == catalog.nativeSelectionProtection.removalEvents?[key],
+               removal.credentialIDs.contains(account.id) {
+                plan.removeIDs.append(account.id)
+            } else if let since = state.pendingSince[account.id],
+                      now.timeIntervalSince(since) < OpenChamberSyncPreference.captureGraceInterval {
                 plan.pendingCredentialIDs.insert(account.id)
-            } else { plan.removeIDs.append(account.id) }
+            }
         }
         plan.removeIDs.sort()
         return plan
@@ -85,10 +93,8 @@ struct OpenChamberSyncResult: Equatable, Sendable {
     let deferredActiveRemoval: Bool
     var deferredRestoreProfileIDs: Set<UUID> = []
     var deferredSelectorMutation = false
-    var protectedActiveRemoval = false
     var message: String {
         if deferredSelectorMutation { return "OpenChamber bindings synced; account changes are deferred while the expiry selector owns selection or cannot be verified." }
-        if protectedActiveRemoval { return "The active OpenChamber login is kept after a cloud removal. Switch or remove it locally to change it." }
         if deferredActiveRemoval { return "Waiting for OpenChamber’s running sessions before removing its active login." }
         if pendingCredentialCount > 0 { return "Waiting for Save current sign-in (\(pendingCredentialCount) new login\(pendingCredentialCount == 1 ? "" : "s"))." }
         if !needsSignInProfileIDs.isEmpty { return "\(matchedCount) of \(totalCount) profiles linked; \(needsSignInProfileIDs.count) need sign-in." }

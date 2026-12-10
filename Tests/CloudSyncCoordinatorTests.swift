@@ -178,7 +178,7 @@ import WebKit
         let active = try nativeCredential("relinked-active", active: true)
         let row = try syncProfile(active)
         let client = SyncTestClient([active], running: true)
-        let service = OpenChamberSyncService(resolveClient: { client }, gate: .init(), snapshots: .init(homeDirectory: f.root),
+        let service = OpenChamberSyncService(resolveClient: { _ in client }, gate: .init(), snapshots: .init(homeDirectory: f.root),
             stateStore: .init(fileURL: f.root.appendingPathComponent("native-state.json")), verifier: SyncTestVerifier(),
             selector: SelectorControlClient(homeDirectory: f.root, connectionRefused: { true }))
         try f.store.saveProfiles([row])
@@ -194,7 +194,7 @@ import WebKit
         await client.setRunning(false)
         await f.profiles.syncOpenChamberNow()
         #expect(await client.inventory().openAI.first?.id == active.id)
-        #expect(f.profiles.openChamberSyncResult?.protectedActiveRemoval == true)
+        #expect(f.profiles.openChamberSyncResult?.deferredActiveRemoval == false)
     }
 
     @Test(arguments: [false, true])
@@ -206,7 +206,7 @@ import WebKit
         try f.store.saveProfiles([first, second])
         if priorCloudRemoval { try f.store.updateNativeProtection(cloudRemoved: true) }
         func service() -> OpenChamberSyncService {
-            .init(resolveClient: { client }, gate: .init(), snapshots: .init(homeDirectory: f.root),
+            .init(resolveClient: { _ in client }, gate: .init(), snapshots: .init(homeDirectory: f.root),
                 stateStore: .init(fileURL: f.root.appendingPathComponent("native-state.json")), verifier: SyncTestVerifier(),
                 selector: SelectorControlClient(homeDirectory: f.root, connectionRefused: { true }))
         }
@@ -222,7 +222,7 @@ import WebKit
         f.reload(syncService: service())
         await client.setRunning(false)
         await f.profiles.syncOpenChamberNow()
-        #expect(await client.inventory().openAI.isEmpty)
+        #expect(await client.inventory().openAI.map(\.id) == [b.id])
         #expect(await client.operations.contains("remove:" + a.id))
     }
 
@@ -374,7 +374,7 @@ import WebKit
         let active = try nativeCredential("cloud-active", active: true), other = try nativeCredential("cloud-other")
         let client = SyncTestClient(onlyActive ? [active] : [active, other])
         func service() -> OpenChamberSyncService {
-            .init(resolveClient: { client }, gate: .init(), snapshots: .init(homeDirectory: f.root),
+            .init(resolveClient: { _ in client }, gate: .init(), snapshots: .init(homeDirectory: f.root),
                 stateStore: .init(fileURL: f.root.appendingPathComponent("native-state.json")), verifier: SyncTestVerifier(),
                 selector: SelectorControlClient(homeDirectory: f.root, connectionRefused: { true }))
         }
@@ -394,10 +394,10 @@ import WebKit
         #expect(await client.operations.allSatisfy { !$0.hasPrefix("activate:") && !$0.hasPrefix("remove:") })
         #expect(f.profiles.openChamberSyncMessage?.contains("running sessions") == false)
         if !onlyActive {
-            // Explicit native selection still permits subsequent inactive cleanup.
+            // Changing selection is not a record of deleting the profile on this Mac.
             await client.activate(id: other.id)
             await f.profiles.syncOpenChamberNow()
-            #expect(await client.inventory().openAI.map(\.id) == [other.id])
+            #expect(await client.inventory().openAI.map(\.id) == [active.id, other.id])
         } else {
             // Re-linking and explicitly removing the native account is still allowed.
             let linked = try syncProfile(active)

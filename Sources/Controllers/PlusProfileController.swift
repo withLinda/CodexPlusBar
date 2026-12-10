@@ -1310,8 +1310,9 @@ final class PlusProfileController {
     }
 
     func syncOpenChamberNow() async {
-        guard !isLocalOperationBlocked, appSignInRepairProgress == nil else { return }
-        await syncScheduler.syncNow()
+        guard !isLocalOperationBlocked, !isImportingCloudSession, appSignInRepairProgress == nil,
+              openChamberCheckProgress == nil, openCodeSwitchingProfileIDs.isEmpty else { return }
+        await syncScheduler.syncNow(userInitiated: true)
     }
 
     private func initialState(for profile: PlusProfile) -> PlusProfileState {

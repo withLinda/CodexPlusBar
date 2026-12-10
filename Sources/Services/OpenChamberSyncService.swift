@@ -6,7 +6,7 @@ protocol OpenChamberSyncServing: Sendable {
 }
 
 actor OpenChamberSyncService: OpenChamberSyncServing {
-    private let resolveClient: @Sendable () async throws -> any OpenCodeCredentialServing
+    private let resolveClient: @Sendable (Bool) async throws -> any OpenCodeCredentialServing
     private let gate: OpenCodeOperationGate
     private let snapshots: OpenCodeSignInSnapshotStore
     private let stateStore: OpenChamberSyncStateStore
@@ -14,9 +14,8 @@ actor OpenChamberSyncService: OpenChamberSyncServing {
     private let now: @Sendable () -> Date
     private let selector: any SelectorControlling
 
-    init(resolveClient: @escaping @Sendable () async throws -> any OpenCodeCredentialServing = {
-        // This pass can delete accounts outside the local catalog, including a CLI user's logins.
-        guard let client = try await OpenCodeLocalRuntime.discover(allowSharedService: false).credentials else { throw OpenCodeCredentialError.unavailable }
+    init(resolveClient: @escaping @Sendable (_ allowSharedService: Bool) async throws -> any OpenCodeCredentialServing = { allowShared in
+        guard let client = try await OpenCodeLocalRuntime.discover(allowSharedService: allowShared).credentials else { throw OpenCodeCredentialError.unavailable }
         return client
     }, gate: OpenCodeOperationGate = .shared, snapshots: OpenCodeSignInSnapshotStore = .init(),
          stateStore: OpenChamberSyncStateStore = .init(), verifier: any OpenCodeOpenAICredentialVerifying = OpenCodeOpenAICredentialVerifier(),
@@ -28,16 +27,22 @@ actor OpenChamberSyncService: OpenChamberSyncServing {
 
     func reconcile(catalog: OpenChamberSyncCatalog, isCurrent: @escaping @Sendable (UInt64) async -> Bool) async throws -> OpenChamberSyncResult {
         defer { CloudSavedSessionChange.released() }
+        if catalog.isUserInitiated {
+            return try await selector.withMaintenance(reason: .manualAccountChange) {
+                try await self.gate.withOperation { try await self.perform(catalog: catalog, isCurrent: isCurrent) }
+            }
+        }
         return try await gate.withOperation { try await self.perform(catalog: catalog, isCurrent: isCurrent) }
     }
 
     private func perform(catalog: OpenChamberSyncCatalog, isCurrent: @escaping @Sendable (UInt64) async -> Bool) async throws -> OpenChamberSyncResult {
         guard catalog.isTrusted else { throw OpenChamberSyncError.catalogUnavailable }
         try await check(catalog, isCurrent)
-        let client = try await resolveClient()
+        let client = try await resolveClient(catalog.isUserInitiated)
         var inventory = try await client.inventory()
         var accounts = try inventory.oauth.map(OpenChamberSyncAccount.init)
         var state = try stateStore.load().observing(accounts: accounts, now: now())
+        state.captureRemovals(catalog, accounts: accounts)
         try await check(catalog, isCurrent)
         try stateStore.save(state)
         var savedBindings: [String: String] = [:]
@@ -132,7 +137,6 @@ actor OpenChamberSyncService: OpenChamberSyncServing {
         }
 
         var deferred = false
-        var protectedActive = false
         // Inactive extras first. Active removal is handled last and only after an idle check.
         let removalOrder = intended.removeIDs.sorted { a, b in
             let aActive = inventory.openAI.contains { $0.id == a && $0.active }
@@ -140,24 +144,22 @@ actor OpenChamberSyncService: OpenChamberSyncServing {
             return aActive == bActive ? a < b : !aActive
         }
         for id in removalOrder {
-            guard await selectorIsAbsent() else { deferredSelector = true; continue }
+            guard try await mayChangeSelection() else { deferredSelector = true; continue }
             try await check(catalog, isCurrent)
             let latest = try await client.inventory()
             guard try summaries(latest) == summaries(inventory) else { throw OpenChamberSyncError.changed }
             inventory = latest
             guard let target = inventory.oauth.first(where: { $0.id == id }) else { continue }
             if target.active {
-                let identity = try target.openAIIdentity()
-                if catalog.nativeSelectionProtection.protects(identity) {
-                    deferred = true; protectedActive = true; continue
-                }
                 guard (try? await client.hasRunningSessions()) == false else { deferred = true; continue }
                 try await check(catalog, isCurrent)
                 // Idle lookup is an await too: do not override a selection made during it.
                 inventory = try await verifiedInventory(client, expected: inventory.entries)
                 try await check(catalog, isCurrent)
                 if let replacement = intended.replacementActiveID {
-                    guard await selectorIsAbsent() else { deferredSelector = true; continue }
+                    guard try await mayChangeSelection() else { deferredSelector = true; continue }
+                    inventory = try await verifiedInventory(client, expected: inventory.entries)
+                    try await check(catalog, isCurrent)
                     try await client.activate(id: replacement)
                     let expected = inventory.entries.map { entry in
                         var entry = entry
@@ -168,13 +170,21 @@ actor OpenChamberSyncService: OpenChamberSyncServing {
                 }
             }
             try await check(catalog, isCurrent)
-            let beforeDelete = try await client.inventory()
-            guard try summaries(beforeDelete) == summaries(inventory) else { throw OpenChamberSyncError.changed }
-            try await check(catalog, isCurrent)
-            guard await selectorIsAbsent() else { deferredSelector = true; continue }
-            try await client.remove(id: id)
+            guard try await mayChangeSelection() else { deferredSelector = true; continue }
+            let expected = inventory.entries
+            try await client.remove(id: id) {
+                // Re-read after the client's maintenance check. Another OpenCode
+                // client can change selection while that check is in flight.
+                if expected.contains(where: { $0.id == id && $0.active }), try await client.hasRunningSessions() {
+                    throw OpenChamberSyncError.changed
+                }
+                _ = try await self.verifiedInventory(client, expected: expected)
+                try await self.check(catalog, isCurrent)
+            }
             inventory = try await verifiedInventory(client, expected: inventory.entries.filter { $0.id != id },
-                                                    allowSelectionAfterActiveDeletion: target.active && intended.replacementActiveID == nil)
+                                                     allowSelectionAfterActiveDeletion: target.active && intended.replacementActiveID == nil)
+            state.captureRemovals(catalog, accounts: try inventory.oauth.map(OpenChamberSyncAccount.init))
+            try stateStore.save(state)
         }
         try await check(catalog, isCurrent)
         let finalInventory = try await client.inventory()
@@ -190,11 +200,20 @@ actor OpenChamberSyncService: OpenChamberSyncServing {
         return OpenChamberSyncResult(matchedCount: finalPlan.bindings.count, totalCount: catalog.profiles.filter { $0.provider == .codex }.count,
                                     needsSignInProfileIDs: missing, pendingCredentialCount: finalPlan.pendingCredentialIDs.count,
                                     deferredActiveRemoval: deferred, deferredRestoreProfileIDs: deferredRestore,
-                                    deferredSelectorMutation: deferredSelector, protectedActiveRemoval: protectedActive)
+                                    deferredSelectorMutation: deferredSelector)
     }
 
-    private func selectorIsAbsent() async -> Bool { (try? await selector.status().state) == .unavailable }
+    private func mayChangeSelection() async throws -> Bool {
+        if let maintenance = SelectorMaintenanceContext.current {
+            try await maintenance.validate()
+            return true
+        }
+        return (try? await selector.status().state) == .unavailable
+    }
     private func mayRestore(_ inventory: OpenCodeCredentialInventory) async -> Bool {
+        if let maintenance = SelectorMaintenanceContext.current {
+            do { try await maintenance.validate(); return true } catch { return false }
+        }
         guard let status = try? await selector.status() else { return false }
         return !status.ownsSelection || inventory.openAI.filter(\.active).count == 1
     }

@@ -4,6 +4,36 @@ struct OpenChamberSyncState: Codable, Equatable, Sendable {
     var hasBaseline = false
     var seenCredentialIDs: Set<String> = []
     var pendingSince: [String: Date] = [:]
+    struct Removal: Codable, Equatable, Sendable {
+        let event: UUID?
+        let credentialIDs: Set<String>
+    }
+    var removalTargets: [String: Removal]?
+
+    /// Freeze the native IDs before sending DELETE. Even a lost response or a
+    /// restart must not expand this deletion to a later CLI sign-in.
+    mutating func captureRemovals(_ catalog: OpenChamberSyncCatalog, accounts: [OpenChamberSyncAccount]) {
+        let policy = catalog.nativeSelectionProtection
+        let current = Set(catalog.profiles.compactMap { $0.openCodeOpenAIAccount?.storageKey })
+        var targets = removalTargets ?? [:]
+        let removed = Set(policy.explicitlyRemoved.map(\.storageKey))
+        targets = targets.filter { removed.contains($0.key) }
+        for identity in policy.explicitlyRemoved {
+            let key = identity.storageKey
+            let event = policy.removalEvents?[key]
+            if current.contains(key) {
+                targets[key] = Removal(event: event, credentialIDs: [])
+            } else {
+                let present = Set(accounts.filter { $0.identity.matches(identity) }.map(\.id))
+                let pending: Set<String>
+                if let previous = targets[key], previous.event == event {
+                    pending = previous.credentialIDs.intersection(present)
+                } else { pending = present }
+                targets[key] = Removal(event: event, credentialIDs: pending)
+            }
+        }
+        removalTargets = targets
+    }
 
     static func baseline(_ accounts: [OpenChamberSyncAccount]) -> Self {
         Self(hasBaseline: true, seenCredentialIDs: Set(accounts.map(\.id)), pendingSince: [:])

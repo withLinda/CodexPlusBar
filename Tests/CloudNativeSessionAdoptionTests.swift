@@ -608,6 +608,8 @@ struct AdoptionCreateBarrierClient: OpenCodeCredentialServing {
     }
     func rename(id: String, label: String) async throws { await base.rename(id: id, label: label) }
     func activate(id: String) async throws { await base.activate(id: id) }
-    func remove(id: String) async throws { try await base.remove(id: id) }
+    func remove(id: String, beforeRemoval: @Sendable () async throws -> Void) async throws {
+        try await base.remove(id: id, beforeRemoval: beforeRemoval)
+    }
     func hasRunningSessions() async throws -> Bool { await base.hasRunningSessions() }
 }

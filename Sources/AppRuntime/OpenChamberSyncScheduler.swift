@@ -15,6 +15,7 @@ final class OpenChamberSyncScheduler {
     @ObservationIgnored private var manual = false
     @ObservationIgnored private var enabled: Bool
     @ObservationIgnored private var operation: Task<Void, Never>?
+    @ObservationIgnored private var operationIsUserInitiated = false
     @ObservationIgnored private var debounce: Task<Void, Never>?
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var observer: NotificationSubscription?
@@ -40,8 +41,7 @@ final class OpenChamberSyncScheduler {
                            pendingCredentialCount: previous.pendingCredentialCount,
                            deferredActiveRemoval: previous.deferredActiveRemoval,
                            deferredRestoreProfileIDs: previous.deferredRestoreProfileIDs.subtracting([profileID]),
-                           deferredSelectorMutation: previous.deferredSelectorMutation,
-                           protectedActiveRemoval: previous.protectedActiveRemoval)
+                           deferredSelectorMutation: previous.deferredSelectorMutation)
             message = "OpenChamber sync pending…"
         }
     }
@@ -54,7 +54,8 @@ final class OpenChamberSyncScheduler {
         signInRepairProfileIDs.formIntersection(profiles.map(\.id))
         if changed {
             operation?.cancel(); result = nil
-            message = trusted ? "OpenChamber sync pending…" : OpenChamberSyncError.catalogUnavailable.localizedDescription
+            if !trusted { message = OpenChamberSyncError.catalogUnavailable.localizedDescription }
+            else { message = enabled ? "OpenChamber sync pending…" : "OpenChamber automatic sync is off." }
             schedule()
         }
     }
@@ -102,16 +103,21 @@ final class OpenChamberSyncScheduler {
         schedule()
     }
 
-    func syncNow() async {
+    func syncNow(userInitiated: Bool = false) async {
         preferenceChanged()
         if let operation {
             let wasCancelled = operation.isCancelled
+            let coversRequest = !userInitiated || operationIsUserInitiated
             await operation.value
-            if !wasCancelled { return }
+            if !wasCancelled && coversRequest { return }
         }
-        guard operation == nil, enabled, !manual, !Task.isCancelled else { return }
+        guard operation == nil, enabled || userInitiated, !manual, !Task.isCancelled else { return }
         guard catalog.isTrusted else { message = OpenChamberSyncError.catalogUnavailable.localizedDescription; return }
-        let input = catalog, service = service
+        var request = catalog
+        request.isUserInitiated = userInitiated
+        let input = request, service = service
+        operationIsUserInitiated = userInitiated
+        let previousMessage = message
         isSyncing = true; message = "Syncing OpenChamber…"
         let task = Task { [weak self] in
             do {
@@ -124,6 +130,8 @@ final class OpenChamberSyncScheduler {
                     // until a manual save or verified switch repairs that exact profile.
                     self?.signInRepairProfileIDs.formUnion(result.needsSignInProfileIDs)
                 }
+            } catch OpenCodeOpenAIAuthError.sharedSyncUnavailable where !userInitiated && self?.result != nil {
+                if self?.isCurrent(input.generation) == true, !Task.isCancelled { self?.message = previousMessage }
             } catch {
                 if self?.isCurrent(input.generation) == true, !Task.isCancelled {
                     self?.result = nil
@@ -139,7 +147,8 @@ final class OpenChamberSyncScheduler {
     }
 
     private func isCurrent(_ generation: UInt64) -> Bool {
-        enabled && OpenChamberSyncPreference.enabled(in: defaults) && !manual && catalog.isTrusted && catalog.generation == generation
+        (operationIsUserInitiated || (enabled && OpenChamberSyncPreference.enabled(in: defaults)))
+            && !manual && catalog.isTrusted && catalog.generation == generation
     }
     private func invalidate() { catalog = .init(generation: catalog.generation &+ 1, profiles: catalog.profiles, isTrusted: catalog.isTrusted,
                                               nativeSelectionProtection: catalog.nativeSelectionProtection) }

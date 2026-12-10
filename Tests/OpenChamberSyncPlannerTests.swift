@@ -5,15 +5,6 @@ import Testing
 struct OpenChamberSyncPlannerTests {
     let now = Date(timeIntervalSince1970: 1_800_000_000)
 
-    @Test func activeProtectionMessageDoesNotClaimSessionsAreRunning() {
-        var result = OpenChamberSyncResult(matchedCount: 0, totalCount: 0, needsSignInProfileIDs: [],
-            pendingCredentialCount: 0, deferredActiveRemoval: true, protectedActiveRemoval: true)
-        #expect(result.message.contains("kept after a cloud removal"))
-        #expect(!result.message.contains("running sessions"))
-        result.protectedActiveRemoval = false
-        #expect(result.message.contains("running sessions"))
-    }
-
     @Test func retainsActiveDuplicateThenBoundThenStableID() throws {
         let entry = try nativeCredential("alpha")
         let profile = try syncProfile(entry)
@@ -22,7 +13,7 @@ struct OpenChamberSyncPlannerTests {
         let catalog = OpenChamberSyncCatalog(generation: 1, profiles: [profile], isTrusted: true)
         let plan = try OpenChamberSyncPlanner.plan(catalog: catalog, accounts: accounts, savedBindings: [identity.storageKey: "cred_b"], state: .baseline(accounts), now: now)
         #expect(plan.bindings[profile.id] == "cred_z")
-        #expect(Set(plan.removeIDs) == ["cred_a", "cred_b"])
+        #expect(plan.removeIDs.isEmpty)
         let inactive = accounts.map { OpenChamberSyncAccount(id: $0.id, label: $0.label, active: false, identity: $0.identity) }
         let bound = try OpenChamberSyncPlanner.plan(catalog: catalog, accounts: inactive, savedBindings: [identity.storageKey: "cred_b"], state: .baseline(inactive), now: now)
         #expect(bound.bindings[profile.id] == "cred_b")
@@ -32,7 +23,11 @@ struct OpenChamberSyncPlannerTests {
 
     @Test func profileRemovalPrunesEvenWhenSnapshotStillExists() throws {
         let account = try OpenChamberSyncAccount(nativeCredential("old"))
-        let plan = try OpenChamberSyncPlanner.plan(catalog: .init(generation: 2, profiles: [], isTrusted: true), accounts: [account], savedBindings: [account.identity.storageKey: account.id], state: .baseline([account]), now: now)
+        let catalog = OpenChamberSyncCatalog(generation: 2, profiles: [], isTrusted: true,
+            nativeSelectionProtection: .init(explicitlyRemoved: [account.identity]))
+        var state = OpenChamberSyncState.baseline([account])
+        state.captureRemovals(catalog, accounts: [account])
+        let plan = try OpenChamberSyncPlanner.plan(catalog: catalog, accounts: [account], savedBindings: [account.identity.storageKey: account.id], state: state, now: now)
         #expect(plan.removeIDs == ["cred_old"])
         #expect(plan.restoreProfileIDs.isEmpty)
     }
@@ -57,12 +52,13 @@ struct OpenChamberSyncPlannerTests {
         #expect(plan.removeIDs.isEmpty)
     }
 
-    @Test func graceExpiresAtExactlyFifteenMinutes() throws {
+    @Test func expirationOfCaptureGraceNeverAuthorizesDeletion() throws {
         let account = try OpenChamberSyncAccount(nativeCredential("new"))
         let state = OpenChamberSyncState(hasBaseline: true, seenCredentialIDs: [], pendingSince: [:]).observing(accounts: [account], now: now)
-        for (elapsed, removed) in [(899.0, false), (900.0, true)] {
+        for (elapsed, pending) in [(899.0, true), (900.0, false)] {
             let plan = try OpenChamberSyncPlanner.plan(catalog: .init(generation: 1, profiles: [], isTrusted: true), accounts: [account], savedBindings: [:], state: state, now: now.addingTimeInterval(elapsed))
-            #expect(plan.removeIDs.contains(account.id) == removed)
+            #expect(plan.pendingCredentialIDs.contains(account.id) == pending)
+            #expect(plan.removeIDs.isEmpty)
         }
     }
 
