@@ -94,6 +94,28 @@ import Foundation
         failure = nil
     }
 
+    func prepareLocalExport() throws {
+        do {
+            try reconcileLocal(inferDeletions: false)
+        } catch CloudJournalError.tooLarge {
+            // Sync can retry oversized edits from disk. Explicit deletions queued
+            // behind them would be lost when this bridge is released, so record
+            // just those removals against the last synced baseline.
+            let current = try profiles.cloudCatalogRead().projection()
+            let deleted = Set(queued.filter { $0.origin == .local }.flatMap(\.explicitDeletedIDs))
+                .subtracting(current.profiles.map(\.id))
+            try journal.catalogTransaction { state in
+                guard state.restoreIntent == nil, !state.receipts.values.contains(where: { $0.phase == .applying }) else {
+                    throw CloudJournalError.applicationPending
+                }
+                guard !deleted.isEmpty else { return }
+                let retained = state.committedProjection.profiles.filter { !deleted.contains($0.id) }
+                try state.reconcile(.trusted(.init(profiles: retained)), deviceID: deviceID,
+                                    inferDeletions: false, explicitDeletedIDs: deleted)
+            }
+        }
+    }
+
     func pauseLocalAdmission() throws {
         let current = try profiles.cloudCatalogRead().projection()
         try journal.catalogTransaction { state in

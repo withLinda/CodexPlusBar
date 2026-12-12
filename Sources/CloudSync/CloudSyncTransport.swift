@@ -79,11 +79,74 @@ struct CloudTransportJournalState: Codable, Equatable, Sendable {
     var sessionProfiles: [String: UUID] = [:]
     var sessionDigests: [String: Data] = [:]
     var sessionReceipts: [String: UUID] = [:]
+    /// A redelivery of a retired immutable record needs no inbox file. Different
+    /// ciphertext or routing must still pass authentication and the original digest.
+    var retiredSessionDeliveries: [String: Data]?
+    /// Browser snapshots carry no native consumption evidence. Once superseded,
+    /// never accept that immutable name again, even if the ciphertext changes.
+    /// Keep exact ranges (including holes) for later explicit profile deletion.
+    var retiredBrowserRevisions: [String: IndexSet]?
+    var deletedBrowserRevisions: [String: IndexSet]?
     /// Allows older processed inbox entries to acquire typed evidence on restart.
     var sessionEvidenceChecked: Set<UUID>?
+    /// Prior clients marked even opaque payloads as checked. Only a successful
+    /// payload check permits removal. A missing result needs legacy validation.
+    var sessionPayloadValid: [UUID: Bool]?
     var acknowledgedTombstones: Set<UUID> = []
     var pendingSessionDeletes: Set<String> = []
     var deletedSessions: Set<String> = []
+
+    func isRetiredBrowser(_ name: String) -> Bool {
+        guard let retiredBrowserRevisions, let key = Self.browserKey(name) else { return false }
+        return retiredBrowserRevisions[key.prefix]?.contains(key.revision) == true
+    }
+
+    func isDeletedBrowser(_ name: String) -> Bool {
+        guard let deletedBrowserRevisions, let key = Self.browserKey(name) else { return false }
+        return deletedBrowserRevisions[key.prefix]?.contains(key.revision) == true
+    }
+
+    mutating func noteRetiredBrowserReturn(_ name: String) {
+        guard let key = Self.browserKey(name) else { return }
+        deletedBrowserRevisions?[key.prefix]?.remove(key.revision)
+    }
+
+    mutating func confirmRetiredBrowserDeletion(_ name: String) {
+        guard let key = Self.browserKey(name) else { return }
+        if deletedBrowserRevisions == nil { deletedBrowserRevisions = [:] }
+        deletedBrowserRevisions?[key.prefix, default: []].insert(key.revision)
+        pendingSessionDeletes.remove(name)
+        retryAfter.removeValue(forKey: name)
+        blockedRecords.removeValue(forKey: name)
+    }
+
+    static func browserKey(_ name: String) -> (prefix: String, revision: Int)? {
+        guard let dot = name.lastIndex(of: "."), name[..<dot].hasSuffix(".browser"),
+              let number = Int(name[name.index(after: dot)...]), number > 0, number < Int.max,
+              name[name.index(after: dot)...] == String(number) else { return nil }
+        return (String(name[..<dot]), number)
+    }
+
+    /// Limit the number of expanded names in the journal even after years of
+    /// browser refreshes. Acknowledgements free slots for the next batch.
+    mutating func queueRetiredBrowserDeletes() {
+        guard !acknowledgedTombstones.isEmpty, let retiredBrowserRevisions else { return }
+        for (prefix, revisions) in retiredBrowserRevisions {
+            guard let profile = Self.browserProfile(prefix), acknowledgedTombstones.contains(profile) else { continue }
+            for revision in revisions.subtracting(deletedBrowserRevisions?[prefix] ?? []) {
+                guard pendingSessionDeletes.count < 256 else { return }
+                pendingSessionDeletes.insert("\(prefix).\(revision)")
+            }
+        }
+    }
+
+    private static func browserProfile(_ prefix: String) -> UUID? {
+        let parts = prefix.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 4, parts[0] == "session", parts[3] == "browser",
+              let profile = UUID(uuidString: String(parts[1])), parts[1] == profile.uuidString.lowercased(),
+              let device = UUID(uuidString: String(parts[2])), parts[2] == device.uuidString.lowercased() else { return nil }
+        return profile
+    }
 
     func validate(in state: CloudJournalState) throws {
         guard Set(inboxOrder).count == inboxOrder.count,
@@ -91,9 +154,15 @@ struct CloudTransportJournalState: Codable, Equatable, Sendable {
               inboxOrder.allSatisfy({ state.receipts[$0] != nil }),
               processedInbox.isSubset(of: Set(inboxOrder)),
               sessionEvidenceChecked?.isSubset(of: processedInbox) != false,
-              pendingSessionDeletes.allSatisfy({ sessionProfiles[$0] != nil }),
+              sessionPayloadValid?.keys.allSatisfy({ sessionEvidenceChecked?.contains($0) == true }) != false,
+              state.receivedEnvelopes.values.allSatisfy({ !isRetiredBrowser($0.recordName) }),
+              state.sessions.keys.allSatisfy({ !isRetiredBrowser($0) }),
+              pendingSessionDeletes.allSatisfy({ sessionProfiles[$0] != nil || isRetiredBrowser($0) }),
               sessionProfiles.keys.allSatisfy({ $0.hasPrefix("session.") }),
               sessionDigests.values.allSatisfy({ $0.count == 32 }),
+              retiredSessionDeliveries?.allSatisfy({ sessionDigests[$0.key] != nil && $0.value.count == 32 }) != false,
+              retiredBrowserRevisions?.allSatisfy({ Self.browserProfile($0.key) != nil && ($0.value.first ?? 0) > 0 }) != false,
+              deletedBrowserRevisions?.allSatisfy({ $0.value.isSubset(of: retiredBrowserRevisions?[$0.key] ?? []) }) != false,
               sessionReceipts.values.allSatisfy({ processedInbox.contains($0) }),
               retryAfter.values.allSatisfy({ $0.timeIntervalSince1970.isFinite }) else { throw CloudJournalError.invalidState }
     }

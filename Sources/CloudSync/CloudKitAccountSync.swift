@@ -334,11 +334,13 @@ actor CloudKitAccountSync: CloudSyncTransport {
     private struct KnownDeliveries {
         var ids: Set<UUID> = []
         var sessions: [String: CloudReceivedEnvelope] = [:]
+        var transport: CloudTransportJournalState?
     }
 
     private func knownDeliveries() async throws -> KnownDeliveries {
         let state = try await journal.load()
         var known = KnownDeliveries(ids: Set(state.transport?.inboxOrder ?? []))
+        known.transport = state.transport
         for (id, receipt) in state.receipts where receipt.phase == .applied { known.ids.insert(id) }
         if let completed = state.completedCatalogReceipts { known.ids.formUnion(completed.values) }
         for (name, id) in state.transport?.sessionReceipts ?? [:] {
@@ -349,6 +351,14 @@ actor CloudKitAccountSync: CloudSyncTransport {
 
     private func receive(_ record: CKRecord, known: KnownDeliveries, token expected: UUID) async throws {
         try check(expected)
+        let name = record.recordID.recordName
+        if known.transport?.isRetiredBrowser(name) == true {
+            // Reappearance changes deletion work, never snapshot availability.
+            if known.transport?.isDeletedBrowser(name) == true {
+                try await journal.transaction { $0.transport?.noteRetiredBrowserReturn(name) }
+            }
+            return
+        }
         let envelope: CloudRecordEnvelope
         do { envelope = try codec.envelope(from: record) }
         catch {
@@ -357,7 +367,6 @@ actor CloudKitAccountSync: CloudSyncTransport {
             guard error is CloudRecordCodecError || (error as? CloudJournalError) == .tooLarge else { throw error }
             // Invalid/oversized server data is item-specific. Retain a durable write block
             // before allowing the cursor past it; do not allocate an unbounded payload.
-            let name = record.recordID.recordName
             try await journal.transaction { state in
                 if state.transport == nil { state.transport = .init() }
                 state.transport?.blockedRecords[name] = .invalid
@@ -370,6 +379,11 @@ actor CloudKitAccountSync: CloudSyncTransport {
         // delivery needs no rewrite; replay below still handles unfinished work.
         if known.ids.contains(envelope.id) { return }
         let metadata = try CloudJournalCoding.encode(envelope.routing)
+        if known.transport?.deletedSessions.contains(name) != true,
+           let digest = known.transport?.retiredSessionDeliveries?[envelope.recordName],
+           digest == CloudReceivedEnvelope.deliveryDigest(metadata: metadata, ciphertextDigest: CloudJournalCoding.digest(envelope.ciphertext)) {
+            return
+        }
         if let prior = known.sessions[envelope.recordName], prior.metadata == metadata,
            prior.asset.digest == CloudJournalCoding.digest(envelope.ciphertext),
            CloudRecordCodec.isSameServerRevision(record, as: prior.systemFields) { return }
@@ -379,7 +393,7 @@ actor CloudKitAccountSync: CloudSyncTransport {
     }
 
     private func replayInbox(token expected: UUID) async throws {
-        let plan = try await replayPlan()
+        let plan = try await replayPlan(token: expected)
         var waiting: Set<String> = []
         var unavailableKeys: Set<UUID> = []
         var notify = plan.catalogPending
@@ -440,8 +454,26 @@ actor CloudKitAccountSync: CloudSyncTransport {
     /// Retained session history is available for explicit adoption. Once its
     /// evidence is committed it never needs to be read or announced on replay.
     /// Only unresolved metadata crosses the await into per-item locked revalidation.
-    private func replayPlan() async throws -> (pending: [CloudReceivedEnvelope], catalogPending: Bool) {
-        let state = try await journal.load()
+    private func replayPlan(token expected: UUID) async throws -> (pending: [CloudReceivedEnvelope], catalogPending: Bool) {
+        var state = try await journal.load()
+        // Read each old key once, outside the journal lock. Unavailable keys
+        // leave their receipts untouched for the next sync.
+        if let transport = state.transport, let checked = transport.sessionEvidenceChecked,
+           checked.count > (transport.sessionPayloadValid?.count ?? 0) {
+            let keyIDs = Set(checked.compactMap { id -> UUID? in
+                guard transport.sessionPayloadValid?[id] == nil, let stored = state.receivedEnvelopes[id] else { return nil }
+                return try? JSONDecoder().decode(CloudRecordRouting.self, from: stored.metadata).keyID
+            })
+            var available: [UUID: CloudEncryptionKey] = [:]
+            for id in keyIDs {
+                try check(expected)
+                available[id] = try? await keys.key(id: id, owner: state.owner)
+            }
+            try check(expected)
+            if !available.isEmpty {
+                state = try await journal.compactSessionHistory(legacy: (codec, available))
+            }
+        }
         guard let transport = state.transport else { return ([], false) }
         var pending: [CloudReceivedEnvelope] = []
         var catalogPending = false
@@ -500,7 +532,8 @@ actor CloudKitAccountSync: CloudSyncTransport {
             let digest = CloudJournalCoding.digest(try CloudJournalCoding.encode(document))
             if let previous = transport.sessionDigests[name], previous != digest { throw CloudSyncModelError.conflictingVersion }
             transport.sessionDigests[name] = digest
-            state.rememberSessionConsumption(document)
+            if transport.sessionPayloadValid == nil { transport.sessionPayloadValid = [:] }
+            transport.sessionPayloadValid?[envelope.id] = state.rememberSessionConsumption(document)
             if transport.sessionEvidenceChecked == nil { transport.sessionEvidenceChecked = [] }
             transport.sessionEvidenceChecked?.insert(envelope.id)
             if transport.sessionReceipts[name] != nil { publish = false }
@@ -509,7 +542,11 @@ actor CloudKitAccountSync: CloudSyncTransport {
         if state.dirtyGenerations[name] != nil, local != merged { try state.markDirty(recordName: name, body: merged) }
         transport.processedInbox.insert(envelope.id)
         transport.blockedRecords.removeValue(forKey: name)
-        state.systemFields[name] = envelope.systemFields
+        // Inbox-only session records are immutable and keep their server fields
+        // in the envelope. Only a local save needs a separate change tag.
+        if envelope.routing.kind != "session" || state.sessions[name] != nil {
+            state.systemFields[name] = envelope.systemFields
+        }
         for (sessionName, session) in state.sessions where transport.acknowledgedTombstones.contains(session.profileID) {
             transport.sessionProfiles[sessionName] = session.profileID
         }
@@ -522,7 +559,7 @@ actor CloudKitAccountSync: CloudSyncTransport {
 
     private func updatePending(token expected: UUID) async throws {
         try check(expected)
-        var state = try await journal.load()
+        var state = try await journal.compactSessionHistory()
         // Compaction can supersede a session save before CloudKit acknowledges
         // it. Its old per-record retry would otherwise wake sync every 30s.
         if state.transport?.retryAfter.keys.contains(where: { Self.retryIsObsolete($0, in: state) }) == true {
@@ -547,6 +584,10 @@ actor CloudKitAccountSync: CloudSyncTransport {
     /// A fetched deletion, successful delete and unknown-item response are the same
     /// authoritative absence. Preserve local snapshots and generation high-water marks.
     private static func confirmSessionAbsence(_ name: String, in state: inout CloudJournalState) -> Bool {
+        if state.transport?.isRetiredBrowser(name) == true {
+            state.transport?.confirmRetiredBrowserDeletion(name)
+            return true
+        }
         guard let profileID = state.transport?.sessionProfiles[name] ?? state.sessions[name]?.profileID else { return false }
         if state.transport == nil { state.transport = .init() }
         state.transport?.sessionProfiles[name] = profileID
@@ -646,7 +687,9 @@ actor CloudKitAccountSync: CloudSyncTransport {
             state.acknowledge(flight.revision)
             // Even an older generation's success supplies the server change tag needed
             // by the newer pending edit. It must not clear that newer generation.
-            state.systemFields[name] = fields
+            if !name.hasPrefix("session.") || state.sessions[name] != nil {
+                state.systemFields[name] = fields
+            }
             if state.transport == nil { state.transport = .init() }
             if case .profile(let profile) = flight.body, profile.tombstone != nil {
                 state.transport?.acknowledgedTombstones.insert(profile.id)
@@ -659,9 +702,13 @@ actor CloudKitAccountSync: CloudSyncTransport {
                 }
             }
             if case .session(let session) = flight.body {
-                state.transport?.sessionProfiles[name] = session.profileID
-                if state.transport?.acknowledgedTombstones.contains(session.profileID) == true {
-                    state.transport?.pendingSessionDeletes.insert(name)
+                if state.transport?.isRetiredBrowser(name) == true {
+                    state.transport?.noteRetiredBrowserReturn(name)
+                } else {
+                    state.transport?.sessionProfiles[name] = session.profileID
+                    if state.transport?.acknowledgedTombstones.contains(session.profileID) == true {
+                        state.transport?.pendingSessionDeletes.insert(name)
+                    }
                 }
             }
             state.transport?.retryAfter.removeValue(forKey: name)

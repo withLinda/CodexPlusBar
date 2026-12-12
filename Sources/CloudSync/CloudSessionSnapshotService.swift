@@ -100,6 +100,7 @@ extension CloudJournalState {
             guard document.revision < (latest[source] ?? 0) else { continue }
             sessions.removeValue(forKey: name)
             dirtyGenerations.removeValue(forKey: name)
+            systemFields.removeValue(forKey: name)
             transport?.validatedSessionRecords?.remove(name)
             // Keep generation/digest and cloud deletion/replay indexes. Never
             // touch received envelopes, receipts, assets or remote deletion queues.
@@ -113,13 +114,16 @@ extension CloudJournalState {
 
     /// Call only for validated local capture or authenticated codec output. JWT
     /// claims alone, routing fields and opaque/future payloads never add evidence.
-    mutating func rememberSessionConsumption(_ document: CloudSessionDocument) {
+    @discardableResult
+    mutating func rememberSessionConsumption(_ document: CloudSessionDocument) -> Bool {
         guard document.revision > 0, document.sourceName.utf8.count <= 1_024,
               let payload = try? JSONDecoder().decode(CloudSessionPayload.self, from: document.payload).validated(),
-              payload.kind == document.kind, !payload.consumed.isEmpty,
-              let scope = try? Self.sessionIdentityScope(document.profileID, document.kind, payload.identity) else { return }
+              payload.kind == document.kind else { return false }
+        guard !payload.consumed.isEmpty else { return true }
+        guard let scope = try? Self.sessionIdentityScope(document.profileID, document.kind, payload.identity) else { return false }
         if consumedSessionGenerations == nil { consumedSessionGenerations = [:] }
         consumedSessionGenerations?[scope, default: []].formUnion(payload.consumed)
+        return true
     }
 
     func consumedSessionFingerprints(profileID: UUID, payload: CloudSessionPayload) throws -> Set<String> {

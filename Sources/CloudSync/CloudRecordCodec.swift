@@ -43,6 +43,17 @@ struct CloudRecordCodec: Sendable {
         }
     }
 
+    /// Only use names that have passed authenticated session decoding. Keep
+    /// revision numbers numeric: revision 10 supersedes 9, regardless of arrival.
+    static func sessionRevision(_ name: String, profileID: UUID) -> (source: String, revision: UInt64)? {
+        let parts = name.split(separator: ".", omittingEmptySubsequences: false)
+        guard parts.count == 5, parts[0] == "session", parts[1] == profileID.uuidString.lowercased(),
+              let device = UUID(uuidString: String(parts[2])), parts[2] == device.uuidString.lowercased(),
+              let kind = CloudSessionKind(rawValue: String(parts[3])),
+              let revision = UInt64(parts[4]), revision > 0, parts[4] == String(revision) else { return nil }
+        return (CloudJournalState.sessionSourceKey(profileID, device, kind), revision)
+    }
+
     static func recordID(_ name: String) -> CKRecord.ID { .init(recordName: name, zoneID: zoneID) }
 
     static func systemFields(of record: CKRecord) throws -> Data {

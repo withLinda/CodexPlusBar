@@ -341,6 +341,46 @@ import WebKit
         await restarted.stop()
     }
 
+    @Test(arguments: [false, true])
+    func startupReclaimsOldSessionMetadataBeforeReconcilingANearLimitJournal(legacyBodies: Bool) async throws {
+        let f = try CloudCoordinatorFixture(); defer { f.clean() }
+        let local = try #require(try f.store.loadProfiles().first)
+        let device = try f.preferences.update { $0.setConsent(enabled: true, for: f.owner) }.deviceID
+        let payload = try browserPayload((0..<24).map {
+            browserCookie("__Secure-next-auth.session-token.\($0)", value: String(repeating: "x", count: 2_500))
+        })
+        let old = try sessionDocument(profile: local, payload: payload, source: device)
+        let new = try sessionDocument(profile: local, payload: payload, source: device, revision: 2)
+        let name = CloudRecordCodec.recordName(for: .session(old))
+        try f.journal.catalogTransaction {
+            try $0.reconcile(f.profiles.cloudCatalogRead(), deviceID: device)
+            $0.transport = .init()
+            if legacyBodies {
+                $0.sessions[name] = old
+                $0.sessions[CloudRecordCodec.recordName(for: .session(new))] = new
+            } else {
+                $0.transport?.sessionProfiles[name] = local.id
+                $0.sessionRevisionHighWater = [CloudJournalState.sessionSourceKey(local.id, device, .browser): 2]
+                $0.systemFields[name] = Data(repeating: 1, count: 128_000)
+            }
+            let budget = CloudSyncJournal.maximumJournalBytes - (try CloudJournalCoding.encode($0).count) - 1_024
+            $0.engineState = Data(repeating: 0, count: budget * 3 / 4)
+        }
+        var edited = local
+        edited.notes = String(repeating: "x", count: 8_192)
+        try f.store.saveProfiles([edited])
+        f.reload()
+        let coordinator = f.coordinator()
+        await coordinator.start()
+        #expect(coordinator.isEnabled)
+        let state = try f.journal.catalogState()
+        #expect(state.systemFields[name] == nil)
+        #expect(state.committedProjection.profiles.first?.values.notes?.count == 8_192)
+        #expect(state.transport?.isRetiredBrowser(name) == true)
+        if legacyBodies { #expect(state.sessions.values.map(\.revision) == [2]) }
+        await coordinator.stop()
+    }
+
     @Test func repeatedCatalogRevisionsRetainOnlyCurrentRecoveryPayload() async throws {
         let f = try CloudCoordinatorFixture(); defer { f.clean() }
         let local = try #require(try f.store.loadProfiles().first)
@@ -508,6 +548,108 @@ import WebKit
         await coordinator.start(); await coordinator.setEnabled(true)
         #expect(try f.store.loadProfiles().first?.label == "existing low-clock remote")
         await coordinator.stop()
+    }
+
+    @Test func localBackupCanExportWhenTheCatalogWouldOverflowTheSyncJournal() async throws {
+        let f = try CloudCoordinatorFixture(); defer { f.clean() }
+        let original = try #require(try f.store.loadProfiles().first)
+        try f.preferences.update { $0.setConsent(enabled: true, for: f.owner) }
+        // The cursor is opaque base64 in the journal. Leave room for the existing
+        // metadata but not for adding the local profile and its field versions.
+        try f.journal.catalogTransaction {
+            $0.engineState = Data(repeating: 0, count: (CloudSyncJournal.maximumJournalBytes - 1_024) * 3 / 4)
+        }
+        let coordinator = f.coordinator(available: false)
+        try await coordinator.pauseForTransfer(restoring: false)
+        #expect(try f.preferences.read()?.preferences.paused == true)
+        let service = BackupService(root: f.root)
+        let file = f.root.appendingPathComponent("local.backup")
+        try await service.export(to: file, password: "synthetic backup password",
+            manifest: .init(profileCount: 1, preferences: .init(), cookies: [:]))
+        await coordinator.resumeAfterTransfer(restored: false)
+        #expect(try f.preferences.read()?.preferences.canResume(for: f.owner) == true)
+        let prepared = try await service.prepare(from: file, password: "synthetic backup password")
+        let restored = ProfileCatalogStore(fileURL: prepared.directory.appendingPathComponent("Data/profiles.json"))
+        #expect(try restored.loadProfiles().map(\.id) == [original.id])
+        await service.discard(prepared)
+
+        // A restore replaces the local tree, so its preflight must still reconcile.
+        await #expect(throws: CloudJournalError.tooLarge) { try await coordinator.pauseForTransfer(restoring: true) }
+        await coordinator.resumeAfterTransfer(restored: false)
+    }
+
+    @Test func exportPreservesQueuedDeletionAcrossFailedSyncResume() async throws {
+        let f = try CloudCoordinatorFixture(); defer { f.clean() }
+        let removed = try #require(try f.store.loadProfiles().first)
+        let edited = backupTestProfile()
+        try f.store.saveProfiles([removed, edited])
+        f.reload()
+        let coordinator = f.coordinator()
+        await coordinator.start()
+        await coordinator.setEnabled(true)
+        let key = CloudJournalState.profileRecordName(removed.id)
+        try #require(try f.journal.catalogState().profiles[key] != nil)
+
+        // A local edit that cannot sync also blocks the deletion queued behind it.
+        var draft = PlusProfileDetailsDraft(profile: edited)
+        draft.notes = String(repeating: "a", count: CloudSyncJournal.maximumAssetBytes + 1)
+        try #require(f.profiles.updateDetails(for: edited.id, draft: draft))
+        await f.profiles.removeProfile(id: removed.id)
+        try #require(try f.store.loadProfiles().map(\.id) == [edited.id])
+        try #require(try f.journal.catalogState().profiles[key]?.tombstone == nil)
+
+        try await coordinator.pauseForTransfer(restoring: false)
+        await coordinator.resumeAfterTransfer(restored: false)
+        #expect(coordinator.status == .failed)
+        draft.notes = "fits again"
+        try #require(f.profiles.updateDetails(for: edited.id, draft: draft))
+        await coordinator.setEnabled(true)
+        #expect(coordinator.isEnabled)
+        #expect(try f.journal.catalogState().profiles[key]?.tombstone != nil)
+        #expect(try f.store.loadProfiles().map(\.id) == [edited.id])
+        await coordinator.stop()
+    }
+
+    @Test func localExportStillRejectsAnUnfinishedRestore() async throws {
+        let f = try CloudCoordinatorFixture(); defer { f.clean() }
+        try f.preferences.update { $0.setConsent(enabled: true, for: f.owner) }
+        let current = try f.profiles.cloudCatalogRead().projection()
+        let digest = try current.digest()
+        try f.journal.catalogTransaction {
+            $0.restoreIntent = .init(id: UUID(), expectedPreDigest: digest, expectedPostDigest: digest, postProjection: current)
+        }
+        let coordinator = f.coordinator(available: false)
+        await #expect(throws: CloudJournalError.applicationPending) { try await coordinator.pauseForTransfer(restoring: false) }
+        await coordinator.resumeAfterTransfer(restored: false)
+        #expect(try f.journal.catalogState().restoreIntent != nil)
+    }
+
+    @Test func restoreReportsCloudStorageLimitBeforeReplacingLocalData() async throws {
+        let f = try CloudCoordinatorFixture(); defer { f.clean() }
+        let file = f.root.appendingPathComponent("source.backup")
+        let service = BackupService(root: f.root)
+        try await service.export(to: file, password: "synthetic restore password",
+            manifest: .init(profileCount: 1, preferences: .init(), cookies: [:]))
+        let coordinator = f.coordinator(available: false)
+        let transfer = BackupTransferController(profiles: f.profiles,
+            email: DotTrickController(store: .init(fileURL: f.root.appendingPathComponent("dot-trick-sessions.json"))),
+            root: f.root, cloudSync: coordinator, defaults: f.defaults)
+        transfer.mode = .restore
+        transfer.password = "synthetic restore password"
+        transfer.sourceURL = file
+        transfer.submitPassword()
+        while transfer.isBusy { await Task.yield() }
+        try #require(transfer.prepared != nil)
+        defer { transfer.cancel() }
+        try f.preferences.update { $0.setConsent(enabled: true, for: f.owner) }
+        let oversized = Data(repeating: 0, count: CloudSyncPreferencesStore.maximumBytes + 1)
+        try oversized.write(to: f.preferences.paths.deviceFile)
+        transfer.restoreBackup()
+        while transfer.isBusy { await Task.yield() }
+        #expect(transfer.errorMessage?.contains("iCloud Sync") == true)
+        #expect(transfer.errorMessage?.contains("limit") == true)
+        #expect(transfer.recoveryURL == nil)
+        #expect(transfer.prepared != nil)
     }
 
     @Test func actualEncryptedRestoreControllerPersistsPauseBeforeTreeSwap() async throws {

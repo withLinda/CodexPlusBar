@@ -164,7 +164,8 @@ struct CloudSessionAdmission: Equatable, Sendable {
             }
             let newEpoch = UUID()
             let bridge = CloudCatalogBridge(profiles: profiles, journal: journal, deviceID: saved.deviceID, epoch: newEpoch)
-            let startingState = try journal.catalogState()
+            let startingState = try await journal.compactSessionHistory(atStartup: true)
+            guard intent == admission, started else { return }
             try profiles.initializeFreshCloudCatalog(state: startingState)
             let firstUnion = startingState.profiles.isEmpty || startingState.initialCatalogProjection != nil
             self.bridge = bridge
@@ -187,7 +188,10 @@ struct CloudSessionAdmission: Equatable, Sendable {
             startLocalServicesIfReady()
             if !firstUnion, !recoveryDeferred { try bridge.reconcileLocal(inferDeletions: !explicit && !restoringUnion) }
             try journal.catalogTransaction {
-                $0.compactLocalSessions()
+                // Restore recovery can remap local bodies after startup cleanup.
+                if startingState.restoreIntent != nil || startingState.restoreProfileRemap != nil {
+                    $0.compactLocalSessions()
+                }
                 if $0.transport == nil { $0.transport = .init() }
                 $0.transport?.catalogPublicationPaused = true
                 $0.transport?.includeSavedSessions = saved.preferences.includesSessions(for: current)
@@ -390,7 +394,8 @@ struct CloudSessionAdmission: Equatable, Sendable {
                 profiles.cloudCatalogWriteAdmission = { throw CloudJournalError.applicationPending }
             }
             try await recoveryWriter.recoverPending()
-            try recovery.reconcileLocal(inferDeletions: false)
+            if restoring { try recovery.reconcileLocal(inferDeletions: false) }
+            else { try recovery.prepareLocalExport() }
         }
     }
 

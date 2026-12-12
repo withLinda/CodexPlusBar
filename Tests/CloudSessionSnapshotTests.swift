@@ -121,6 +121,7 @@ import Testing
         await driver.emit(.sent(saved: batch.recordsToSave, failed: [], deleted: [], failedDeletes: [:]))
         let name = CloudRecordCodec.recordName(for: .session(second))
         #expect(try f.journal.catalogState().dirtyGenerations[name] != nil)
+        #expect(try f.journal.catalogState().systemFields[sent.recordID.recordName] == nil)
         await driver.emit(.sendFinished)
         let nextBatch = try #require(await driver.batch())
         #expect(nextBatch.recordsToSave.map(\.recordID.recordName) == [name])

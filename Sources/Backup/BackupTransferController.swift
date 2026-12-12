@@ -214,8 +214,16 @@ final class BackupTransferController {
 
     private func handle(_ error: any Error) {
         phase = prepared == nil ? .password : .preview
-        if error is CancellationError { errorMessage = "Cancelled. Your current data has been kept." }
-        else { errorMessage = (error as? BackupError)?.localizedDescription ?? BackupError.storage.localizedDescription }
+        switch error {
+        case is CancellationError:
+            errorMessage = "Cancelled. Your current data has been kept."
+        case CloudJournalError.tooLarge:
+            errorMessage = "The iCloud Sync data on this Mac exceeds the app’s size limit. Your current data has been kept."
+        case let cloudError as CloudJournalError:
+            errorMessage = cloudError.localizedDescription
+        default:
+            errorMessage = (error as? BackupError)?.localizedDescription ?? BackupError.storage.localizedDescription
+        }
     }
 
     private func present(_ panel: NSSavePanel) async -> NSApplication.ModalResponse {

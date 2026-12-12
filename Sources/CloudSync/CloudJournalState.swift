@@ -98,6 +98,10 @@ struct CloudReceivedEnvelope: Codable, Equatable, Sendable {
     let metadata: Data
     let systemFields: Data
     let asset: CloudCiphertextReference
+
+    static func deliveryDigest(metadata: Data, ciphertextDigest: Data) -> Data {
+        CloudJournalCoding.digest(metadata + ciphertextDigest)
+    }
 }
 
 struct CloudApplicationPlan: Codable, Equatable, Sendable {
@@ -152,7 +156,7 @@ struct CloudJournalState: Codable, Equatable, Sendable {
     /// One duplicate-fetch shortcut per catalog record. Older duplicates still
     /// merge against retained field clocks/tombstones; they cannot resurrect data.
     var completedCatalogReceipts: [String: UUID]?
-    /// Durable unlink work, containing only assets detached after catalog completion.
+    /// Durable unlink work for completed catalog and superseded session assets.
     var catalogAssetCleanup: Set<String>?
     var lastSuccess: Date?
     var restoreIntent: CloudRestoreIntent?
@@ -325,10 +329,11 @@ struct CloudJournalState: Codable, Equatable, Sendable {
         }) != false else { throw CloudJournalError.invalidState }
         guard sessionRevisionHighWater?.values.allSatisfy({ $0 > 0 }) != false else { throw CloudJournalError.invalidState }
         try initialCatalogProjection?.validate()
+        let referenced = catalogAssetCleanup == nil ? [] : Set(receivedEnvelopes.values.map(\.asset.fileName))
         guard completedCatalogReceipts?.keys.allSatisfy({ $0.hasPrefix("profile.") || $0 == Self.orderRecordName }) != false,
               catalogAssetCleanup?.allSatisfy({ name in
                   name.hasSuffix(".asset") && UUID(uuidString: String(name.dropLast(6))) != nil &&
-                      !receivedEnvelopes.values.contains { $0.asset.fileName == name }
+                      !referenced.contains(name)
               }) != false else { throw CloudJournalError.invalidState }
         guard lamportCounter >= maximumObservedCounter,
               lastSuccess?.timeIntervalSince1970.isFinite ?? true,

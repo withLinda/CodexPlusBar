@@ -5,6 +5,49 @@ import Testing
 @testable import CodexPlusBar
 
 struct CloudSyncJournalTests {
+    @Test(arguments: [CloudJournalIO.Operation.rename, .directorySync, .cleanupUnlink])
+    func interruptedSessionCleanupRetainsLatestAndRetriesAfterRestart(operation: CloudJournalIO.Operation) async throws {
+        let f = try JournalFixture(); defer { f.cleanUp() }
+        let journal = CloudSyncJournal(root: f.root, owner: Self.owner)
+        let source = UUID(), profile = CodexSignInFixture.profile()
+        let payload = try CloudSessionPayload.desktop(signIn: CodexSignIn(data: CodexSignInFixture.data()), consumed: [])
+        var items: [CloudReceivedEnvelope] = []
+        for revision: UInt64 in [1, 2, 3] {
+            let document = try sessionDocument(profile: profile, payload: payload, source: source, revision: revision)
+            let name = CloudRecordCodec.recordName(for: .session(document))
+            let envelope = try await journal.receive(recordName: name, ciphertext: Data([UInt8(revision)]), transportManaged: true)
+            items.append(envelope)
+            try await journal.transaction { state in
+                state.transport?.processedInbox.insert(envelope.id)
+                state.transport?.sessionProfiles[name] = profile.id
+                state.transport?.sessionReceipts[name] = envelope.id
+                state.transport?.sessionDigests[name] = CloudJournalCoding.digest(try CloudJournalCoding.encode(document))
+                // The highest revision has not acquired its legacy consumption evidence yet.
+                if revision < 3 {
+                    if state.transport?.sessionEvidenceChecked == nil { state.transport?.sessionEvidenceChecked = [] }
+                    state.transport?.sessionEvidenceChecked?.insert(envelope.id)
+                    if state.transport?.sessionPayloadValid == nil { state.transport?.sessionPayloadValid = [:] }
+                    state.transport?.sessionPayloadValid?[envelope.id] = true
+                }
+            }
+        }
+        let failing = CloudSyncJournal(root: f.root, owner: Self.owner, io: .init { event, name in
+            if event == operation, name == "journal.json" || event == .cleanupUnlink { throw POSIXError(.EIO) }
+        })
+        await #expect(throws: (any Error).self) { try await failing.compactSessionHistory() }
+        #expect(FileManager.default.fileExists(atPath: f.asset(items[0]).path))
+        let reopened = CloudSyncJournal(root: f.root, owner: Self.owner)
+        try await reopened.compactSessionHistory()
+        try await reopened.compactSessionHistory()
+        let state = try await reopened.load()
+        #expect(!FileManager.default.fileExists(atPath: f.asset(items[0]).path))
+        #expect(state.transport?.inboxOrder == [items[1].id, items[2].id])
+        #expect(state.transport?.sessionEvidenceChecked == [items[1].id])
+        #expect(state.catalogAssetCleanup == nil)
+        #expect(try await reopened.ciphertext(for: items[1].id) == Data([2]))
+        #expect(try await reopened.ciphertext(for: items[2].id) == Data([3]))
+    }
+
     @Test(arguments: [CloudJournalIO.Operation.rename, .directorySync])
     func interruptedLocalSessionCompactionPreservesEvidenceAndInbox(operation: CloudJournalIO.Operation) async throws {
         let f = try JournalFixture(); defer { f.cleanUp() }

@@ -5,6 +5,273 @@ import Testing
 @testable import CodexPlusBar
 
 struct CloudKitAccountSyncTests {
+    @Test func reencryptedLatestSessionKeepsOneVerifiedCopy() async throws {
+        let f = try await CloudTransportFixture(); defer { f.disk.cleanUp() }
+        let profile = CodexSignInFixture.profile()
+        let payload = try browserPayload([browserCookie("__Secure-next-auth.session-token")])
+        let document = try sessionDocument(profile: profile, payload: payload, revision: 17)
+        let deliveries = try (1...5).map { _ in try f.record(.session(document)) }
+        defer { deliveries.forEach { $0.lease.release() } }
+        try await stageProfile(profile, in: f.journal)
+        try await f.startReady()
+        await f.driver.emit(.fetched(records: deliveries.map(\.record), deletions: []))
+        let state = try await f.journal.load()
+        #expect(state.receivedEnvelopes.count == 1)
+        #expect(state.transport?.sessionReceipts.values.first == state.receivedEnvelopes.keys.first)
+        let inbox = CloudSessionInbox(journal: f.journal, keys: f.keys)
+        #expect(try await inbox.summaries(for: profile).map(\.revision) == [17])
+        await f.transport.stop()
+    }
+
+    @Test func unreadableSessionCannotReplaceOrBeDiscardedWithVerifiedHistory() async throws {
+        let f = try await CloudTransportFixture(); defer { f.disk.cleanUp() }
+        let profile = CodexSignInFixture.profile(), source = UUID()
+        let payload = try browserPayload([browserCookie("__Secure-next-auth.session-token")])
+        let first = try f.record(.session(sessionDocument(profile: profile, payload: payload, source: source)))
+        let opaque = try f.record(.session(.init(profileID: profile.id, sourceDeviceID: source, sourceName: "Mac",
+            kind: .browser, revision: 2, capturedAt: .now, payload: Data([255]))))
+        let next = try f.record(.session(sessionDocument(profile: profile, payload: payload, source: source, revision: 3)))
+        defer { [first, opaque, next].forEach { $0.lease.release() } }
+        try await f.startReady()
+        await f.driver.emit(.fetched(records: [first.record, opaque.record], deletions: []))
+        #expect(try await f.journal.load().receivedEnvelopes.count == 2)
+        await f.driver.emit(.fetched(records: [next.record], deletions: []))
+        let state = try await f.journal.load()
+        #expect(Set(state.receivedEnvelopes.values.map(\.recordName)) == [opaque.record.recordID.recordName, next.record.recordID.recordName])
+        await f.transport.stop()
+    }
+
+    @Test func legacyCheckedHistoryNeedsTypedProofBeforeRemoval() async throws {
+        let f = try await CloudTransportFixture(); defer { f.disk.cleanUp() }
+        let profile = CodexSignInFixture.profile(), source = UUID(), delayed = try CloudCryptoFixture.key()
+        let payload = try browserPayload([browserCookie("__Secure-next-auth.session-token")])
+        for revision: UInt64 in [1, 2, 3] {
+            let document = revision == 2
+                ? CloudSessionDocument(profileID: profile.id, sourceDeviceID: source, sourceName: "Mac", kind: .browser,
+                    revision: 2, capturedAt: .now, payload: Data([255]))
+                : try sessionDocument(profile: profile, payload: payload, source: source, revision: revision)
+            let encoded = try f.record(.session(document), key: revision == 3 ? delayed : f.key)
+            defer { encoded.lease.release() }
+            let envelope = try f.codec.envelope(from: encoded.record)
+            let name = envelope.recordName
+            try await f.journal.receive(id: envelope.id, recordName: name, metadata: CloudJournalCoding.encode(envelope.routing),
+                systemFields: envelope.systemFields, ciphertext: envelope.ciphertext, transportManaged: true)
+            try await f.journal.transaction {
+                $0.transport?.processedInbox.insert(envelope.id)
+                $0.transport?.sessionProfiles[name] = profile.id
+                $0.transport?.sessionReceipts[name] = envelope.id
+                $0.transport?.sessionDigests[name] = CloudJournalCoding.digest(try CloudJournalCoding.encode(document))
+                let checked = $0.transport?.processedInbox
+                $0.transport?.sessionEvidenceChecked = checked
+            }
+        }
+        try await f.startReady()
+        #expect(try await f.journal.load().receivedEnvelopes.count == 3)
+        await f.keys.deliver(delayed)
+        await f.driver.emit(.fetched(records: [], deletions: []))
+        let retained = try await f.journal.load().receivedEnvelopes.values.map(\.recordName)
+        #expect(retained.count == 2)
+        #expect(retained.contains { $0.hasSuffix(".2") })
+        #expect(retained.contains { $0.hasSuffix(".3") })
+        await f.transport.stop()
+    }
+
+    @Test func confirmedAbsenceCannotSupersedeLaterLiveDelivery() async throws {
+        let f = try await CloudTransportFixture(); defer { f.disk.cleanUp() }
+        let profile = CodexSignInFixture.profile(), source = UUID()
+        let payload = try CloudSessionPayload.desktop(signIn: CodexSignIn(data: CodexSignInFixture.data()), consumed: [])
+        let first = try f.record(.session(sessionDocument(profile: profile, payload: payload, source: source)))
+        let newer = try f.record(.session(sessionDocument(profile: profile, payload: payload, source: source, revision: 2)))
+        defer { [first, newer].forEach { $0.lease.release() } }
+        try await stageProfile(profile, in: f.journal)
+        try await f.startReady()
+        await f.driver.emit(.fetched(records: [newer.record], deletions: []))
+        await f.driver.emit(.fetched(records: [], deletions: [newer.record.recordID]))
+        await f.driver.emit(.fetched(records: [first.record], deletions: []))
+        let inbox = CloudSessionInbox(journal: f.journal, keys: f.keys)
+        #expect(try await inbox.summaries(for: profile).map(\.revision) == [1])
+        await f.transport.stop()
+    }
+
+    @Test func concurrentBrowserRetirementPreventsStaleInboxPublication() async throws {
+        let f = try await CloudTransportFixture(); defer { f.disk.cleanUp() }
+        let source = UUID(), profile = CodexSignInFixture.profile()
+        let payload = try browserPayload([browserCookie("__Secure-next-auth.session-token")])
+        let first = try f.record(.session(sessionDocument(profile: profile, payload: payload, source: source)))
+        let newer = try f.record(.session(sessionDocument(profile: profile, payload: payload, source: source, revision: 2)))
+        defer { [first, newer].forEach { $0.lease.release() } }
+        let stale = CloudSyncJournal(root: f.disk.root, owner: CloudCryptoFixture.owner)
+        let envelope = try f.codec.envelope(from: first.record)
+        #expect(try await stale.load().transport?.isRetiredBrowser(envelope.recordName) != true)
+        try await f.startReady()
+        await f.driver.emit(.fetched(records: [first.record, newer.record], deletions: []))
+        let compacted = try await f.journal.load()
+        try #require(compacted.transport?.isRetiredBrowser(envelope.recordName) == true)
+        try await stale.receive(id: envelope.id, recordName: envelope.recordName, metadata: CloudJournalCoding.encode(envelope.routing),
+            systemFields: envelope.systemFields, ciphertext: envelope.ciphertext, transportManaged: true)
+        #expect(try await stale.load() == compacted)
+        await f.transport.stop()
+    }
+
+    @Test func browserRefreshHistoryStaysSmallAndDeletesOnlyKnownRevisions() async throws {
+        let f = try await CloudTransportFixture(); defer { f.disk.cleanUp() }
+        let profile = CodexSignInFixture.profile(), source = UUID()
+        try await stageProfile(profile, in: f.journal)
+        try await f.startReady()
+        let payload = try browserPayload([browserCookie("__Secure-next-auth.session-token")])
+        var names: Set<String> = []
+        var sizes: [Int] = []
+        for revision in 1...42 where revision != 3 {
+            let document = try sessionDocument(profile: profile, payload: payload, source: source, revision: UInt64(revision))
+            let record = try f.record(.session(document))
+            defer { record.lease.release() }
+            let name = record.record.recordID.recordName
+            names.insert(name)
+            // Model saved and acknowledged local captures, including ones never echoed by CloudKit.
+            try await queueSession(document, in: f.journal)
+            try await f.journal.transaction { state in
+                state.compactLocalSessions()
+                try state.acknowledge(#require(state.sentRevision(for: name)), systemFields: Data([1]))
+            }
+            if revision % 2 == 0 {
+                await f.driver.emit(.fetched(records: [record.record], deletions: []))
+            }
+            if [10, 42].contains(revision) { sizes.append(try CloudJournalCoding.encode(await f.journal.load()).count) }
+        }
+        #expect(sizes[1] - sizes[0] < 1_024)
+        let before = try await f.journal.load()
+        #expect(before.receivedEnvelopes.count == 1)
+        // Even a newly encrypted copy of a retired browser revision cannot come back.
+        let obsolete = try f.record(.session(sessionDocument(profile: profile, payload: payload, source: source, revision: 2)))
+        defer { obsolete.lease.release() }
+        await f.driver.emit(.fetched(records: [obsolete.record], deletions: []))
+        #expect(try await f.journal.load() == before)
+        let tombstone = try f.record(.profile(.init(id: profile.id, createdAt: profile.createdAt,
+            tombstone: .init(version: .init(counter: 2, deviceID: UUID()), deletedAt: .now))))
+        defer { tombstone.lease.release() }
+        await f.driver.emit(.fetched(records: [tombstone.record], deletions: []))
+        let batch = try #require(await f.driver.batch())
+        #expect(Set(batch.recordIDsToDelete.map(\.recordName)) == names)
+        await f.driver.emit(.sent(saved: [], failed: [], deleted: batch.recordIDsToDelete, failedDeletes: [:]))
+        await f.driver.emit(.sendFinished)
+        #expect(try await f.journal.load().transport?.pendingSessionDeletes.isEmpty == true)
+        #expect(await f.driver.batch() == nil)
+        // An offline Mac can send an old snapshot again after its deletion.
+        await f.driver.emit(.fetched(records: [obsolete.record], deletions: []))
+        let late = try #require(await f.driver.batch())
+        #expect(late.recordIDsToDelete == [obsolete.record.recordID])
+        #expect(try await f.journal.load().receivedEnvelopes.count == 2)
+        await f.transport.stop()
+    }
+
+    @Test func supersededSessionsStayCompactedAcrossFullFetchAndRestart() async throws {
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        let f = try await CloudTransportFixture(io: .init { op, name in
+            if op == .recoverySync, name == "journal.json" { reads.withLock { $0 += 1 } }
+        })
+        defer { f.disk.cleanUp() }
+        let profile = CodexSignInFixture.profile(), source = UUID()
+        let stale = try CodexSignIn(data: CodexSignInFixture.data(refresh: UUID().uuidString))
+        let current = try CodexSignIn(data: CodexSignInFixture.data(refresh: UUID().uuidString))
+        try await stageProfile(profile, in: f.journal)
+        try await f.startReady()
+        let records = try [2, 1, 10, 4, 3, 9, 8, 7, 6, 5].map { revision in
+            let consumed = revision == 2 ? [CloudSessionPayload.fingerprint(stale.refreshToken)] : []
+            return try f.record(.session(sessionDocument(profile: profile, payload: .desktop(signIn: current, consumed: consumed),
+                source: source, revision: UInt64(revision))))
+        }
+        defer { records.forEach { $0.lease.release() } }
+        let fetched = CloudEngineEvent.fetched(records: records.map(\.record), deletions: [])
+        await f.driver.emit(fetched)
+        await f.transport.stop()
+        let latest = records[2].record.recordID.recordName
+        let state = try await f.journal.load()
+        #expect(state.receivedEnvelopes.values.map(\.recordName) == [latest])
+        #expect(state.receipts.count == 1)
+        #expect(state.transport?.sessionReceipts.count == 1)
+        #expect(state.transport?.sessionEvidenceChecked?.count == 1)
+        #expect(state.systemFields.keys.allSatisfy { $0 == latest })
+        #expect(state.transport?.pendingSessionDeletes.isEmpty == true)
+        let inbox = CloudSyncPaths(root: f.disk.root).partition(for: CloudCryptoFixture.owner).appendingPathComponent("inbox")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: inbox.path).count == 1)
+        let old = try sessionDocument(profile: profile, payload: .desktop(signIn: stale, consumed: []))
+        #expect(!state.canPublishSession(old))
+
+        try await f.start()
+        reads.withLock { $0 = 0 }
+        await f.driver.emit(fetched)
+        #expect(reads.withLock { $0 } <= 4)
+        #expect(try await f.journal.load() == state)
+        let summaries = try await CloudSessionInbox(journal: f.journal, keys: f.keys).summaries(for: profile)
+        #expect(summaries.map(\.revision) == [10])
+
+        // Reusing a compacted name with a different body must still be quarantined.
+        let conflict = try f.record(.session(sessionDocument(profile: profile, payload: .desktop(signIn: current,
+            consumed: [CloudSessionPayload.fingerprint("conflicting")]), source: source, revision: 1)))
+        defer { conflict.lease.release() }
+        await f.driver.emit(.fetched(records: [conflict.record], deletions: []))
+        let after = try await f.journal.load()
+        #expect(after.receivedEnvelopes.count == 2)
+        #expect(after.transport?.processedInbox.count == 1)
+        #expect(after.consumedSessionGenerations == state.consumedSessionGenerations)
+        await f.transport.stop()
+    }
+
+    @Test func retiredBrowserDeletionDrainsInBatchesAcrossRestart() async throws {
+        let f = try await CloudTransportFixture(); defer { f.disk.cleanUp() }
+        let id = UUID(), device = UUID()
+        let prefix = "session.\(id.uuidString.lowercased()).\(device.uuidString.lowercased()).browser."
+        let names = Set((1...301).filter { $0 != 31 }.map { prefix + String($0) })
+        try await f.journal.transaction { state in
+            state.transport = .init()
+            state.transport?.sessionProfiles = Dictionary(uniqueKeysWithValues: names.map { ($0, id) })
+            state.sessionRevisionHighWater = [CloudJournalState.sessionSourceKey(id, device, .browser): 302]
+        }
+        try await f.startReady()
+        #expect(await f.driver.batch() == nil)
+        let tombstone = try f.record(.profile(.init(id: id, createdAt: .distantPast,
+            tombstone: .init(version: .init(counter: 1, deviceID: UUID()), deletedAt: .now))))
+        defer { tombstone.lease.release() }
+        await f.driver.emit(.fetched(records: [tombstone.record], deletions: []))
+        let first = try #require(await f.driver.batch())
+        let firstNames = Set(first.recordIDsToDelete.map(\.recordName))
+        #expect(firstNames.count < names.count)
+        await f.driver.emit(.sent(saved: [], failed: [], deleted: first.recordIDsToDelete, failedDeletes: [:]))
+        await f.transport.stop()
+        try await f.startReady()
+        let second = try #require(await f.driver.batch())
+        #expect(Set(second.recordIDsToDelete.map(\.recordName)) == names.subtracting(firstNames))
+        await f.transport.stop()
+    }
+
+    @Test func pendingNewerSessionCannotRetireVerifiedSnapshotUntilKeyArrives() async throws {
+        let f = try await CloudTransportFixture(); defer { f.disk.cleanUp() }
+        let profile = CodexSignInFixture.profile(), source = UUID()
+        let payload = try CloudSessionPayload.desktop(signIn: CodexSignIn(data: CodexSignInFixture.data()), consumed: [])
+        let delayed = try CloudCryptoFixture.key()
+        let first = try f.record(.session(sessionDocument(profile: profile, payload: payload, source: source)))
+        let other = try f.record(.session(sessionDocument(profile: profile, payload: payload)))
+        let next = try f.record(.session(sessionDocument(profile: profile, payload: payload, source: source, revision: 2)), key: delayed)
+        defer { [first, other, next].forEach { $0.lease.release() } }
+        try await stageProfile(profile, in: f.journal)
+        try await f.startReady()
+        await f.driver.emit(.fetched(records: [first.record, other.record, next.record], deletions: []))
+        let inbox = CloudSessionInbox(journal: f.journal, keys: f.keys)
+        #expect(try await f.journal.load().receivedEnvelopes.count == 3)
+        #expect(try await inbox.summaries(for: profile).map(\.revision) == [1, 1])
+        await f.keys.deliver(delayed)
+        await f.driver.emit(.fetched(records: [], deletions: []))
+        #expect(try await f.journal.load().receivedEnvelopes.count == 2)
+        #expect(try await inbox.summaries(for: profile).map(\.revision).sorted() == [1, 2])
+        let tombstone = try f.record(.profile(.init(id: profile.id, createdAt: profile.createdAt,
+            tombstone: .init(version: .init(counter: 2, deviceID: UUID()), deletedAt: .now))))
+        defer { tombstone.lease.release() }
+        await f.driver.emit(.fetched(records: [tombstone.record], deletions: []))
+        let pending = try await f.journal.load().transport?.pendingSessionDeletes
+        #expect(pending == Set([first, other, next].map { $0.record.recordID.recordName }))
+        await f.transport.stop()
+    }
+
     @Test func settledSessionHistoryCostsNoPerRecordJournalReloadsOnRedelivery() async throws {
         let reads = OSAllocatedUnfairLock(initialState: 0)
         let f = try await CloudTransportFixture(io: .init { op, name in
