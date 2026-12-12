@@ -218,7 +218,11 @@ struct CloudKitAccountSyncTests {
     }
 
     @Test func retiredBrowserDeletionDrainsInBatchesAcrossRestart() async throws {
-        let f = try await CloudTransportFixture(); defer { f.disk.cleanUp() }
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        let f = try await CloudTransportFixture(io: .init { op, name in
+            if op == .recoverySync, name == "journal.json" { reads.withLock { $0 += 1 } }
+        })
+        defer { f.disk.cleanUp() }
         let id = UUID(), device = UUID()
         let prefix = "session.\(id.uuidString.lowercased()).\(device.uuidString.lowercased()).browser."
         let names = Set((1...301).filter { $0 != 31 }.map { prefix + String($0) })
@@ -236,11 +240,17 @@ struct CloudKitAccountSyncTests {
         let first = try #require(await f.driver.batch())
         let firstNames = Set(first.recordIDsToDelete.map(\.recordName))
         #expect(firstNames.count < names.count)
+        reads.withLock { $0 = 0 }
         await f.driver.emit(.sent(saved: [], failed: [], deleted: first.recordIDsToDelete, failedDeletes: [:]))
+        #expect(reads.withLock { $0 } <= 3, "A delete batch must not reload the journal per acknowledgement")
         await f.transport.stop()
         try await f.startReady()
         let second = try #require(await f.driver.batch())
         #expect(Set(second.recordIDsToDelete.map(\.recordName)) == names.subtracting(firstNames))
+        reads.withLock { $0 = 0 }
+        await f.driver.emit(.fetched(records: [], deletions: second.recordIDsToDelete))
+        #expect(reads.withLock { $0 } <= 4, "A fetched delete batch must not reload the journal per record")
+        #expect(try await f.journal.load().transport?.pendingSessionDeletes.isEmpty == true)
         await f.transport.stop()
     }
 

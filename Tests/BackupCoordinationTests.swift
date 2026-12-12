@@ -77,7 +77,7 @@ import WebKit
         #expect(transfer.isBusy)
         transfer.begin(.export)
         #expect(transfer.password == "test password")
-        panel.continuation?.resume(returning: .cancel)
+        panel.continuation?.resume(returning: nil)
         while transfer.isBusy { await Task.yield() }
         #expect(!profiles.isTransferring)
     }
@@ -163,8 +163,8 @@ import WebKit
 }
 
 @MainActor private final class BackupTestPanel {
-    var continuation: CheckedContinuation<NSApplication.ModalResponse, Never>?
-    func present(_ panel: NSSavePanel) async -> NSApplication.ModalResponse {
+    var continuation: CheckedContinuation<URL?, Never>?
+    func present(_ panel: NSSavePanel) async -> URL? {
         await withCheckedContinuation { continuation = $0 }
     }
 }

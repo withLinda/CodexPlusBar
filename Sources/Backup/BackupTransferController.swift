@@ -31,13 +31,13 @@ final class BackupTransferController {
     @ObservationIgnored private let cloudSync: CloudSyncCoordinator?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var operation: Task<Void, Never>?
-    @ObservationIgnored private let panelPresenter: (@MainActor (NSSavePanel) async -> NSApplication.ModalResponse)?
+    @ObservationIgnored private let panelPresenter: (@MainActor (NSSavePanel) async -> URL?)?
 
     init(profiles: PlusProfileController, email: DotTrickController,
          root: URL = ProfileCatalogStore.defaultFileURL().deletingLastPathComponent(),
          cloudSync: CloudSyncCoordinator? = nil,
          defaults: UserDefaults = .standard,
-         panelPresenter: (@MainActor (NSSavePanel) async -> NSApplication.ModalResponse)? = nil) {
+         panelPresenter: (@MainActor (NSSavePanel) async -> URL?)? = nil) {
         self.profiles = profiles; self.email = email; self.root = root
         self.cloudSync = cloudSync
         self.defaults = defaults
@@ -80,9 +80,9 @@ final class BackupTransferController {
         isBusy = true
         operation = Task { @MainActor in
             defer { finishOperation() }
-            let response = await present(panel)
+            let url = await present(panel)
             guard !Task.isCancelled else { return }
-            guard response == .OK, let url = panel.url else { if sourceURL == nil { dismiss() }; return }
+            guard let url else { if sourceURL == nil { dismiss() }; return }
             cleanupPrepared(); sourceURL = url; phase = .password; errorMessage = nil
         }
     }
@@ -100,8 +100,7 @@ final class BackupTransferController {
         panel.prompt = "Export Backup"
         isBusy = true
         operation = Task { @MainActor in
-            defer { finishOperation() }
-            guard await present(panel) == .OK, !Task.isCancelled, let url = panel.url else { return }
+            guard let url = await present(panel), !Task.isCancelled else { finishOperation(); return }
             errorMessage = nil; phase = .working("Preparing your data…")
             var paused = false
             do {
@@ -114,6 +113,9 @@ final class BackupTransferController {
                 password = ""; confirmation = ""
                 phase = .exported(url)
             } catch { handle(error) }
+            // Done must dismiss the finished export, not cancel iCloud's next sync.
+            // A new transfer may own the window by the time resume returns.
+            finishOperation()
             if paused { await resume(reload: false) }
         }
     }
@@ -181,7 +183,13 @@ final class BackupTransferController {
             try await cloudSync?.pauseForTransfer(restoring: mode == .restore)
             try await profiles.pauseForBackup()
             try await Task.detached { [root] in try BackupBrowserGuard.check(root: root) }.value
-        } catch { await resume(reload: false); throw error }
+        } catch {
+            await resume(reload: false)
+            // Catalog recovery can report a stopped transport when Cancel
+            // interrupts the pause. Report cancellation, not a storage error.
+            if case CloudTransportError.notStarted = error { try Task.checkCancellation() }
+            throw error
+        }
     }
 
     func captureManifest() async -> BackupManifest {
@@ -226,9 +234,11 @@ final class BackupTransferController {
         }
     }
 
-    private func present(_ panel: NSSavePanel) async -> NSApplication.ModalResponse {
+    private func present(_ panel: NSSavePanel) async -> URL? {
         if let panelPresenter { return await panelPresenter(panel) }
-        if let window { return await panel.beginSheetModal(for: window) }
-        return await panel.begin()
+        let response: NSApplication.ModalResponse
+        if let window { response = await panel.beginSheetModal(for: window) }
+        else { response = await panel.begin() }
+        return response == .OK ? panel.url : nil
     }
 }

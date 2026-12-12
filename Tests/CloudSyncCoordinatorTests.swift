@@ -550,6 +550,80 @@ import WebKit
         await coordinator.stop()
     }
 
+    @Test func backupReadyCanCloseWhileCloudSyncIsResuming() async throws {
+        let f = try CloudCoordinatorFixture(); defer { f.clean() }
+        let profile = try #require(try f.store.loadProfiles().first)
+        let coordinator = f.coordinator()
+        await coordinator.start()
+        await coordinator.setEnabled(true)
+        let gate = StartupCloudGate(), nextPanel = StartupCloudGate()
+        f.transport.fetch = { _ in await gate.wait() }
+        defer { gate.release(); nextPanel.release() }
+        let file = f.root.appendingPathComponent("export.codexplusbarbackup")
+        let transfer = BackupTransferController(profiles: f.profiles,
+            email: DotTrickController(store: .init(fileURL: f.root.appendingPathComponent("dot-trick-sessions.json"))),
+            root: f.root, cloudSync: coordinator, defaults: f.defaults, panelPresenter: { panel in
+                if panel is NSOpenPanel { await nextPanel.wait(); return nil }
+                return file
+            })
+        var dismissed = false
+        transfer.dismiss = { dismissed = true }
+        transfer.password = "synthetic backup password"
+        transfer.confirmation = transfer.password
+        transfer.submitPassword()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while f.transport.fetch != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(f.transport.fetch == nil)
+        guard case let .exported(url) = transfer.phase else {
+            Issue.record("Expected the completed export before the cloud fetch")
+            return
+        }
+        #expect(url == file)
+        #expect(FileManager.default.fileExists(atPath: file.path))
+        transfer.cancel() // Done
+        #expect(dismissed)
+        let canClose = BackupTransferPresenter(controller: transfer).windowShouldClose(NSWindow())
+        #expect(canClose)
+        transfer.begin(.restore)
+        #expect(transfer.mode == .restore)
+        gate.release()
+        await coordinator.syncNow()
+        #expect(coordinator.isEnabled)
+        #expect(coordinator.isInitialMerge == false)
+        #expect(transfer.isBusy, "Finishing the old sync must not release the new file picker")
+        nextPanel.release()
+        while transfer.isBusy, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(!transfer.isBusy)
+        await coordinator.stop()
+        try? await WKWebsiteDataStore.remove(forIdentifier: profile.webDataStoreID)
+    }
+
+    @Test func cancellingExportWhileSyncPausesRestartsTheEnabledAccount() async throws {
+        let f = try CloudCoordinatorFixture(); defer { f.clean() }
+        let coordinator = f.coordinator()
+        await coordinator.start()
+        await coordinator.setEnabled(true)
+        let previousEpoch = try #require(coordinator.epoch)
+        let file = f.root.appendingPathComponent("cancelled.codexplusbarbackup")
+        let transfer = BackupTransferController(profiles: f.profiles,
+            email: DotTrickController(store: .init(fileURL: f.root.appendingPathComponent("dot-trick-sessions.json"))),
+            root: f.root, cloudSync: coordinator, defaults: f.defaults, panelPresenter: { _ in file })
+        // Cancel after the transfer pause is durable but before any file is written.
+        f.transport.stopAction = { transfer.cancel() }
+        transfer.password = "synthetic backup password"
+        transfer.confirmation = transfer.password
+        transfer.submitPassword()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while transfer.isBusy, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(!transfer.isBusy)
+        #expect(transfer.errorMessage?.contains("Cancelled") == true)
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        #expect(try f.preferences.read()?.preferences.transferPause == nil)
+        #expect(coordinator.isEnabled)
+        #expect(coordinator.epoch != nil && coordinator.epoch != previousEpoch)
+        await coordinator.stop()
+    }
+
     @Test func localBackupCanExportWhenTheCatalogWouldOverflowTheSyncJournal() async throws {
         let f = try CloudCoordinatorFixture(); defer { f.clean() }
         let original = try #require(try f.store.loadProfiles().first)

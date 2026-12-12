@@ -232,16 +232,8 @@ actor CloudKitAccountSync: CloudSyncTransport {
                     try check(expected)
                     try await receive(record, known: known, token: expected)
                 }
-                for id in deletions where id.zoneID == CloudRecordCodec.zoneID {
-                    try await journal.transaction { state in
-                        if !Self.confirmSessionAbsence(id.recordName, in: &state) {
-                            if state.transport == nil { state.transport = .init() }
-                            state.transport?.blockedRecords[id.recordName] = .deleted
-                        }
-                    }
-                    deleting.remove(id.recordName)
-                    attempted.remove(id.recordName)
-                }
+                let removed = Set(deletions.filter { $0.zoneID == CloudRecordCodec.zoneID }.map(\.recordName))
+                try await recordDeletions(removed, fetched: true, token: expected)
                 try await replayInbox(token: expected)
                 try await updatePending(token: expected)
             case .zoneFetched(let error):
@@ -313,14 +305,11 @@ actor CloudKitAccountSync: CloudSyncTransport {
                     release(name)
                     try check(expected)
                 }
-                for id in deleted where deleting.contains(id.recordName) {
-                    _ = try await journal.transaction { Self.confirmSessionAbsence(id.recordName, in: &$0) }
-                    deleting.remove(id.recordName)
-                }
+                let absent = failedDeletes.compactMap { id, error in error.code == .unknownItem ? id.recordName : nil }
+                let confirmed = deleting.intersection(deleted.map(\.recordName) + absent)
+                try await recordDeletions(confirmed, fetched: false, token: expected)
                 for (id, error) in failedDeletes where deleting.contains(id.recordName) {
-                    if error.code == .unknownItem {
-                        _ = try await journal.transaction { Self.confirmSessionAbsence(id.recordName, in: &$0) }
-                    } else { await processNetworkError(error, recordName: id.recordName, token: expected) }
+                    await processNetworkError(error, recordName: id.recordName, token: expected)
                     deleting.remove(id.recordName)
                 }
                 try await updatePending(token: expected)
@@ -579,6 +568,24 @@ actor CloudKitAccountSync: CloudSyncTransport {
 
     private static func retryIsObsolete(_ name: String, in state: CloudJournalState) -> Bool {
         !name.isEmpty && state.dirtyGenerations[name] == nil && state.transport?.pendingSessionDeletes.contains(name) != true
+    }
+
+    // Each transaction locks and validates the full journal and its assets.
+    // Commit the whole callback before releasing any in-flight deletion.
+    private func recordDeletions(_ names: Set<String>, fetched: Bool, token expected: UUID) async throws {
+        guard !names.isEmpty else { return }
+        try check(expected)
+        try await journal.transaction { state in
+            for name in names {
+                let knownSession = Self.confirmSessionAbsence(name, in: &state)
+                if fetched && !knownSession {
+                    if state.transport == nil { state.transport = .init() }
+                    state.transport?.blockedRecords[name] = .deleted
+                }
+            }
+        }
+        deleting.subtract(names)
+        if fetched { attempted.subtract(names) }
     }
 
     /// A fetched deletion, successful delete and unknown-item response are the same

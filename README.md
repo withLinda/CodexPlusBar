@@ -16,7 +16,7 @@ The screenshots show sample accounts in CodexPlusBar 1.6.1 and Account Priority 
 
 ### Install from the DMG
 
-1. [Download the signed and notarized CodexPlusBar 1.7.17 DMG (build 40)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.17/CodexPlusBar.dmg). The same download works on Apple silicon and Intel Macs.
+1. [Download the signed and notarized CodexPlusBar 1.7.18 DMG (build 41)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.18/CodexPlusBar.dmg). The same download works on Apple silicon and Intel Macs.
 2. If CodexPlusBar is open, quit the app. To quit without the menu bar icon, press **⌘Q** in the CodexPlusBar window. You can open this window from **Applications**.
 3. Open the DMG.
 4. Drag **CodexPlusBar.app** onto the **Applications** shortcut. If Finder asks you to replace an existing copy, select **Replace**.
@@ -27,7 +27,7 @@ The update keeps your profiles and saved sign-ins. If you update from a version 
 
 The DMG contains the Mac app. For automatic account selection in OpenChamber, [install the Account Priority extension](#install-or-update-the-extension-zip). If you already have Account Priority 0.3.0, update only the Mac app.
 
-**Optional: Check the downloads.** The [1.7.17 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.17) includes the DMG, the [Account Priority 0.3.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.17/expiry-selector.zip), and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.17/SHA256SUMS).
+**Optional: Check the downloads.** The [1.7.18 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.18) includes the DMG, the [Account Priority 0.3.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.18/expiry-selector.zip), and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.18/SHA256SUMS).
 
 1. Put all three files in the same folder.
 2. In Terminal, run this command from that folder:

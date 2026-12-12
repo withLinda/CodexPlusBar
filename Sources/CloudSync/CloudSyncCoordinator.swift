@@ -425,9 +425,15 @@ struct CloudSessionAdmission: Equatable, Sendable {
             } else { profiles.cloudCatalogWriteAdmission = nil }
             guard try preferences.read() != nil else { status = .off; return }
             let saved = try preferences.update { $0.finishTransfer(restored: restored) }
-            if saved.preferences.paused { status = .paused }
-            else if saved.preferences.enabled { await activate(explicit: false) }
-            else { status = .off }
+            guard !saved.preferences.paused else { status = .paused; return }
+            guard saved.preferences.enabled else { status = .off; return }
+            // A cancelled transfer must not cancel catalog recovery. A newer
+            // pause, stop or account change still takes precedence.
+            let requested = intent
+            await Task {
+                guard self.started, self.intent == requested else { return }
+                await self.activate(explicit: false)
+            }.value
         } catch { issue = CloudSyncIssue(error); status = .failed }
     }
 
