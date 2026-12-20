@@ -1,4 +1,5 @@
 import { limits, type Cooldown, type NativeConnection, type SelectionDecision, type SelectorAccount, type SelectorExportV1, type UsageObservation } from '../shared/contracts.js';
+import { wholeDaysLeft } from '../shared/expiry.js';
 import { validateSnapshot } from '../shared/snapshot-reader.js';
 
 export type SelectionInput = {
@@ -53,12 +54,14 @@ export function selectAccount(input: SelectionInput): SelectionDecision {
     else eligible.push(row);
   }
   eligible.sort((a, b) => {
+    const days = wholeDaysLeft(a.entitlement!.expiresAtMs!, input.nowMs) - wholeDaysLeft(b.entitlement!.expiresAtMs!, input.nowMs);
+    if (days) return days;
     const aWeekly = a.usage!.sevenDay, bWeekly = b.usage!.sevenDay;
     const aFullWeekly = aWeekly.state === 'available' && aWeekly.remainingPercent === 100;
     const bFullWeekly = bWeekly.state === 'available' && bWeekly.remainingPercent === 100;
     if (aFullWeekly !== bFullWeekly) return aFullWeekly ? -1 : 1;
-    const expiry = a.entitlement!.expiresAtMs! - b.entitlement!.expiresAtMs!;
-    if (expiry) return expiry;
+    const reset = a.usage!.fiveHour.resetAtMs - b.usage!.fiveHour.resetAtMs;
+    if (reset) return reset;
     if (a.credentialID === input.activeCredentialID) return -1;
     if (b.credentialID === input.activeCredentialID) return 1;
     return a.identityKey < b.identityKey ? -1 : a.identityKey > b.identityKey ? 1 : a.credentialID < b.credentialID ? -1 : 1;

@@ -1,13 +1,14 @@
 # Account Priority for OpenChamber
 
-Selects among identity-matched OpenAI accounts with usable five-hour and applicable seven-day quota, in this order:
+Account Priority 0.4.0 considers only verified OpenAI accounts with usable five-hour (5H) and, where applicable, weekly (7D) quota. **Next eligible** and **Auto** use the same order:
 
-1. **100% weekly (7D) quota remaining first**, regardless of remaining subscription days, so using the account can start its weekly reset countdown. If several qualify, the earliest verified subscription expiry wins.
-2. **Otherwise, earliest verified subscription expiry** among accounts with usable quota.
+1. **Fewest whole days until subscription expiry.** For example, 18d 2h and 18d 23h both count as 18 days. Less than 24 hours counts as zero days.
+2. **100% weekly quota left.** Among accounts with the same number of days left, prefer those with exactly 100% of their weekly quota. A weekly limit that does not apply gets no preference.
+3. **Soonest 5H reset.** If the first two rules tie, prefer the account whose five-hour quota resets first. For example, 10 minutes wins over 4 hours, even if the second account has more quota left.
 
-Weekly quota must be explicitly available and exactly 100% to receive first priority; a not-applicable weekly window receives no boost. Fresh observations below 100% return the account to normal expiry ordering. Equal expiry within the same priority tier keeps the eligible current account, then uses stable identity order. Unknown, stale, exhausted, expired, or conflicting evidence cannot qualify an automatic replacement, including an account reporting 100% weekly quota.
+The panel shows the 5H countdown in minutes. Selection uses the exact reset time. Hover over the countdown to see the date and time. If all three rules tie, the current eligible account stays selected. Otherwise the plugin breaks the tie by account identity, so the result stays the same if the list order changes.
 
-Expiry means the subscription countdown shown in CodexPlusBar, such as **Expires in 16d 6h**. A healthy account with 30 days left and 100% weekly quota is preferred over one with 17 days left and partially used weekly quota. When neither has 100% weekly quota, the 17-day account wins. The panel shows days/hours remaining; hover for the exact expiry date. OAuth token expiry and quota reset timers do not determine priority.
+Expired subscriptions, exhausted quota, and missing, stale or conflicting data cannot qualify an account. After a reset, CodexPlusBar must confirm fresh quota before Auto can select that account again. OpenCode still manages OAuth refresh.
 
 ## Build and verify
 
@@ -44,7 +45,7 @@ The historical acceptance archive was `output/expiry-selector-0.1.0.zip`; `docs/
 
 1. Record the selected native account and the current OpenChamber native limit-switch/fallback settings.
 2. Install the verified `dist/` folder (or the extracted `expiry-selector/` release folder) through **Settings → Extensions**. Approve its plugin and local service capabilities. On a shared local OpenCode service, open **Settings → Extensions → Account Priority** and choose **Add to global config**. The similarly named button in General is for OpenChamber’s own plugin. First installation starts paused; an existing Auto preference can resume when the plugin loads.
-3. Open **Account Priority**. Confirm paused status and the expected identity-linked accounts and observation freshness.
+3. Open **Account Priority**. Confirm paused status and the expected accounts. If the panel reports an older plugin, pause Auto and [check the shared OpenCode configuration](https://github.com/withLinda/CodexPlusBar#account-priority-troubleshooting). The panel keeps **Enable Auto** and **Resume Auto** disabled until the plugin confirms the new rule.
 4. Disable competing native limit switching/fallback intentionally. Auto requires the `openchamber-limit-failover` plugin to be absent in every attached location, including when another provider's settings keep it loaded. This extension never changes those settings.
 5. Enable Auto only after confirming the mapping. Controls wait for acknowledgement; a timed-out control is unconfirmed, not proof it failed. Retry the same operation's acknowledgement.
 
@@ -64,4 +65,4 @@ Published observations: `~/Library/Application Support/CodexPlusBar/Exports/open
 
 ## Acceptance status
 
-The built package has isolated native-runtime acceptance evidence, including host delivery/removal, concurrent prompts, actual-request quota attribution, HTTP/WS coherence, process restart, delayed refresh, and service crash. See `docs/runtime-compatibility.md` for exact coverage and `docs/acceptance-2026-11-09.md` for final checks and self-review. Live installation, live account switching, native settings changes, and live rollback have **not** been authorized or performed for this extension.
+For 0.4.0, we checked the paused preview on a shared OpenCode 2.6.6 service with OpenChamber 2.11.0. We tested Auto with synthetic accounts in an isolated OpenCode 2.6.6 service. See `docs/runtime-compatibility.md` and `docs/acceptance-2026-11-09.md` for earlier versions and their test coverage.

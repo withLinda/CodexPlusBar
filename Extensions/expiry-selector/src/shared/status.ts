@@ -17,13 +17,16 @@ export function publicStatus(v: any): PublicStatus {
       !nullableNumber(v.snapshotGeneratedAtMs) || !nullableNumber(v.nativeObservedAtMs) || !Array.isArray(v.accounts) || v.accounts.length > 256 ||
       !Array.isArray(v.exclusions) || v.exclusions.length > 512 || !Array.isArray(v.recentHistory) || v.recentHistory.length > 100) invalid();
   return { mode: v.mode, blockedReason: v.blockedReason, activeCredentialID: v.activeCredentialID, activeLabel: v.activeLabel,
+    usesFiveHourPriority: v.usesFiveHourPriority === true,
     nextCredentialID: v.nextCredentialID, snapshotAgeMs: v.snapshotAgeMs, holdsCount: v.holdsCount, checking: v.checking,
     supportedVersions: { opencode: v.supportedVersions.opencode, openchamber: v.supportedVersions.openchamber },
     snapshotGeneratedAtMs: v.snapshotGeneratedAtMs, nativeObservedAtMs: v.nativeObservedAtMs,
     accounts: v.accounts.map((row: any) => text(row?.credentialID) && text(row?.label) && nullableNumber(row?.expiresAtMs) &&
-      percent(row?.fiveHourRemaining) && (row?.sevenDayRemaining === 'not-applicable' || percent(row?.sevenDayRemaining)) &&
+      percent(row?.fiveHourRemaining) && nullableNumber(row.fiveHourResetAtMs ?? null) &&
+      (row.sevenDayRemaining === 'not-applicable' || percent(row.sevenDayRemaining)) &&
       nullableNumber(row?.usageObservedAtMs) && nullableNumber(row?.entitlementObservedAtMs) ? {
         credentialID: row.credentialID, label: row.label, expiresAtMs: row.expiresAtMs, fiveHourRemaining: row.fiveHourRemaining,
+        fiveHourResetAtMs: row.fiveHourResetAtMs ?? null,
         sevenDayRemaining: row.sevenDayRemaining, usageObservedAtMs: row.usageObservedAtMs, entitlementObservedAtMs: row.entitlementObservedAtMs,
       } : invalid()),
     lastSwitch: v.lastSwitch === null ? null : number(v.lastSwitch?.atMs) && text(v.lastSwitch?.credentialID)

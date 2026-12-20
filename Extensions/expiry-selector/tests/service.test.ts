@@ -77,6 +77,22 @@ test('quota history without a credential ID stays readable through the service',
   expect((await new SelectorClient({ directory: f.directory, port }).call('status')).recentHistory).toEqual(history);
 });
 
+test('the service forwards verified 5H resets and accepts older accounts without a reset field', async () => {
+  const account = { credentialID: 'a', label: 'Alpha', expiresAtMs: 1_800_086_400_000,
+    fiveHourRemaining: 25, sevenDayRemaining: 42, usageObservedAtMs: 1_800_000_000_000, entitlementObservedAtMs: 1_800_000_000_000 };
+  let reset: unknown = 1_800_000_600_000;
+  const port = await upstream((_request, response) => {
+    response.end(JSON.stringify({ protocolVersion: 1, epoch: f.descriptor.epoch, ...status(),
+      accounts: [{ ...account, fiveHourResetAtMs: reset, identityKey: 'private' }] }));
+  });
+  const f = await descriptorFixture(port), client = new SelectorClient({ directory: f.directory, port });
+  expect((await client.call('status')).accounts).toEqual([{ ...account, fiveHourResetAtMs: 1_800_000_600_000 }]);
+  reset = undefined;
+  expect((await client.call('status')).accounts).toEqual([{ ...account, fiveHourResetAtMs: null }]);
+  reset = 'tomorrow';
+  await expect(client.call('status')).rejects.toThrow('control-unavailable');
+});
+
 test('oversized or redirected upstream is refused without following another origin', async () => {
   let redirect = false;
   const port = await upstream((_request, response) => {

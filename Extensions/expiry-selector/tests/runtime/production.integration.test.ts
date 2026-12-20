@@ -4,6 +4,8 @@ import { join } from 'node:path';
 import { startHarness } from './harness.js';
 import { fakeProvider } from './fake-provider.js';
 import { accounts } from './fixtures.js';
+import { SelectorClient } from '../../src/service/client.js';
+import type { SelectorExportV1 } from '../../src/shared/contracts.js';
 
 let runtime: Awaited<ReturnType<typeof startHarness>>, provider: Awaited<ReturnType<typeof fakeProvider>>;
 beforeAll(async () => { provider = await fakeProvider(); runtime = await startHarness(provider.origin, undefined, false, true); });
@@ -13,6 +15,43 @@ async function session() {
   const { data: session } = await runtime.api('/api/session', { title: 'Production fixture', model: { providerID: 'openai', id: 'gpt-5.7' }, location: { directory: runtime.locations[0] } });
   return session.id as string;
 }
+test('paused 5H preview and native Auto selection agree as verified quota changes', async () => {
+  const client = new SelectorClient({ directory: join(runtime.root, 'home/.codexplusbar-selector'), port: runtime.coordinatorPort });
+  const recheck = () => client.call('recheck', { operationID: crypto.randomUUID() });
+  const original = JSON.parse(await readFile(runtime.snapshotPath, 'utf8')) as SelectorExportV1;
+  const snapshot = structuredClone(original), a = snapshot.accounts[0]!, b = snapshot.accounts[1]!;
+  const now = Date.now();
+  const publish = async () => {
+    snapshot.sequence++;
+    snapshot.generatedAtMs = Date.now();
+    await writeFile(runtime.snapshotPath, JSON.stringify(snapshot), { mode: 0o600 });
+  };
+  try {
+    a.entitlement!.expiresAtMs = now + 18.5 * 86_400_000;
+    b.entitlement!.expiresAtMs = a.entitlement!.expiresAtMs + 11_000;
+    a.usage!.fiveHour.resetAtMs = now + 4 * 3_600_000;
+    b.usage!.fiveHour.resetAtMs = now + 10 * 60_000;
+    await publish();
+    expect(await recheck()).toMatchObject({ mode: 'paused', usesFiveHourPriority: true,
+      activeCredentialID: accounts.A.id, nextCredentialID: accounts.B.id });
+    expect(await active()).toBe(accounts.A.id);
+    await runtime.rpc('mode', { mode: 'auto' });
+    expect((await recheck()).accounts[1]?.fiveHourResetAtMs).toBe(now + 10 * 60_000);
+    expect(await active()).toBe(accounts.B.id);
+    a.usage!.sevenDay = { state: 'available', remainingPercent: 100, resetAtMs: now + 604_800_000 };
+    a.usage!.observedAtMs = Date.now();
+    await publish();
+    await recheck();
+    expect(await active()).toBe(accounts.A.id);
+  } finally {
+    await runtime.rpc('mode', { mode: 'paused' });
+    snapshot.accounts = original.accounts;
+    // The reader ignores older observations, including restored test data.
+    snapshot.accounts[0]!.usage!.observedAtMs = Date.now();
+    await publish();
+  }
+});
+
 test('production prompt selects earliest eligible native identity before first transport', async () => {
   await runtime.api(`/api/credential/${accounts.B.id}/activate`, {});
   expect((await runtime.rpc('status')).mode).toBe('paused');

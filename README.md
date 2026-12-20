@@ -16,7 +16,7 @@ The screenshots show sample accounts in CodexPlusBar 1.6.1 and Account Priority 
 
 ### Install from the DMG
 
-1. [Download the signed and notarized CodexPlusBar 1.7.18 DMG (build 41)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.18/CodexPlusBar.dmg). The same download works on Apple silicon and Intel Macs.
+1. [Download the signed and notarized CodexPlusBar 1.7.19 DMG (build 42)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.19/CodexPlusBar.dmg). The same download works on Apple silicon and Intel Macs.
 2. If CodexPlusBar is open, quit the app. To quit without the menu bar icon, press **⌘Q** in the CodexPlusBar window. You can open this window from **Applications**.
 3. Open the DMG.
 4. Drag **CodexPlusBar.app** onto the **Applications** shortcut. If Finder asks you to replace an existing copy, select **Replace**.
@@ -25,9 +25,9 @@ The screenshots show sample accounts in CodexPlusBar 1.6.1 and Account Priority 
 
 The update keeps your profiles and saved sign-ins. If you update from a version before 1.6.2, the app keeps your old Claude records. These records stay hidden and inactive.
 
-The DMG contains the Mac app. For automatic account selection in OpenChamber, [install the Account Priority extension](#install-or-update-the-extension-zip). If you already have Account Priority 0.3.0, update only the Mac app.
+The DMG contains the Mac app. To use the new account order in OpenChamber, [install or update Account Priority to 0.4.0](#install-or-update-the-extension-zip) separately.
 
-**Optional: Check the downloads.** The [1.7.18 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.18) includes the DMG, the [Account Priority 0.3.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.18/expiry-selector.zip), and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.18/SHA256SUMS).
+**Optional: Check the downloads.** The [1.7.19 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.19) includes the DMG, the [Account Priority 0.4.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.19/expiry-selector.zip), and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.19/SHA256SUMS).
 
 1. Put all three files in the same folder.
 2. In Terminal, run this command from that folder:
@@ -69,7 +69,7 @@ Repeat steps 2 through 4 for each account and each app. For OpenChamber, CodexPl
 
 ### Connect OpenChamber to the shared service
 
-In this configuration, OpenChamber and the OpenCode command-line interface (CLI) use the same service on your Mac.
+In this configuration, OpenChamber and the OpenCode command-line interface (CLI) use the same service on your Mac. The examples below use this earlier tested setup:
 
 | Component | Tested version |
 | --- | --- |
@@ -180,15 +180,15 @@ The percentages show how much quota **remains**. A quota reset does not change t
 
 The optional Account Priority extension selects an OpenAI account for OpenChamber. Keep CodexPlusBar open. The extension needs current, verified account data and available quota. It does not select an account with unknown data, old data, or no remaining quota.
 
-| Condition | Which eligible account does the extension select? |
-| --- | --- |
-| At least one eligible account has 100% of its weekly quota. | The account with the earliest subscription expiry date **among eligible accounts with 100%** |
-| There are eligible accounts, but none has 100% of its weekly quota. | The eligible account with the earliest subscription expiry date |
-| No account is eligible. | The current account (no switch) |
+**Account Priority 0.4.0** ranks eligible accounts in this order:
 
-The first rule also requires available five-hour quota. An unknown weekly quota does not count as 100%. First use of the weekly quota can start its reset countdown. After a refresh shows less than 100%, that account no longer has priority over accounts with 100%.
+1. Fewest whole days until the subscription expires.
+2. For the same number of days left, prefer accounts with exactly 100% weekly (7D) quota left.
+3. If still tied, prefer the soonest five-hour (5H) reset.
 
-**Example:** Account A expires in 30 days and has 100% weekly quota. Account B expires in 17 days and has 80%. If both accounts are eligible, the extension selects A. If both have 80%, it selects B.
+**Example:** Two accounts have 18 days left and both have used part of their weekly quota. One resets in 10 minutes and the other in 4 hours. Auto picks the one that resets in 10 minutes. If all three rules tie, Auto keeps the current account if eligible. If no account qualifies, Auto leaves the selection unchanged.
+
+The panel shows the time until the next 5H reset. Hover over the countdown for the exact date and time. After a reset, the account needs fresh quota data before it can qualify again.
 
 ![Account Priority shows the next account and why an account with no five-hour quota cannot be used.](docs/screenshots/1.6.1/account-priority.png)
 
@@ -204,7 +204,7 @@ The first rule also requires available five-hour quota. An unknown weekly quota 
 8. Approve the permissions for the plugin and the local service.
 9. Reload the extension.
 10. If you use the shared service, open **Settings → Extensions → Account Priority**. Select **Add to global config**. If the page shows **In your global OpenCode config**, the plugin is already configured.
-11. Make sure the installed extension version is **0.3.0**.
+11. Make sure the installed extension version is **0.4.0**.
 12. In **Account Priority**, check the accounts and the time remaining before each subscription expires.
 13. Turn off other OpenChamber settings that switch accounts at a quota limit or select a fallback account.
 14. Enable or resume **Auto**.
@@ -214,6 +214,10 @@ The global plugin also applies to OpenCode sessions in Terminal. All OpenChamber
 After you use **Sync now**, check sign-ins, switch, or repair a sign-in, Auto stays paused until you resume it. Update the extension on each Mac that uses it. An update to the Mac app does not update the extension.
 
 ### Account Priority troubleshooting
+
+**The panel says “An older plugin is running.”** OpenCode can keep running after you close OpenChamber. Leave Auto paused. If you changed the install folder, check the **Plugins** page for two Account Priority entries. Remove only the entry for the old folder. Keep the one for the current installation.
+
+Finish any pending approval requests and forms, then run `/reload` in OpenCode to reload the shared configuration. Reopen **Account Priority** and check **Native active** and **Next eligible** before you resume Auto.
 
 **The panel shows “Unavailable” after a server change.** The plugin can appear active even when its local status listener is not running.
 
@@ -229,9 +233,9 @@ After you use **Sync now**, check sign-ins, switch, or repair a sign-in, Auto st
 5. Make sure **Native active** shows the expected account.
 6. If account data is old or missing, leave CodexPlusBar open. In Profile Manager, select **Refresh all**.
 
-**The panel shows “This OpenCode version has not passed compatibility checks.”** If you have an older extension, install version 0.3.0. A new check does not update the plugin. Version 0.3.0 checks the functions it needs instead of requiring an exact OpenCode version. It reports missing account APIs, failed hooks, or a disconnected event subscription. Some API changes require an extension update.
+**The panel shows “This OpenCode version has not passed compatibility checks.”** Install Account Priority 0.4.0. A new check does not update the plugin. The extension checks the functions it needs and reports missing account APIs, failed hooks, or a disconnected event subscription. Some API changes require an extension update.
 
-The tests also covered Account Priority 0.3.0 with OpenChamber 2.7.2 and OpenCode 2.3.0. See the [compatibility and recovery guide](Extensions/expiry-selector/README.md#supported-boundary). Each release includes `expiry-selector.zip`, the Mac DMG, and `SHA256SUMS`. The `package.json` file in the ZIP gives the extension version. It can differ from the Mac app version.
+We verified the 0.4.0 account preview with OpenChamber 2.11.0 and OpenCode 2.6.6. We tested automatic switching with synthetic accounts in an isolated OpenCode 2.6.6 service. See the [compatibility and recovery guide](Extensions/expiry-selector/README.md#supported-boundary).
 
 ## Take your setup to another Mac
 

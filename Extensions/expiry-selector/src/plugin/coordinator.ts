@@ -21,10 +21,11 @@ export type CoordinatorDependencies = {
 };
 export type AttributedRetry = Omit<LimitFailureInput, 'nowMs' | 'usage'> & { locationKey: string; sessionID: string; modelID: string; attempt: number };
 export type AccountStatus = { credentialID: string; label: string; expiresAtMs: number | null;
-  fiveHourRemaining: number | null; sevenDayRemaining: number | 'not-applicable' | null;
+  fiveHourRemaining: number | null; fiveHourResetAtMs: number | null; sevenDayRemaining: number | 'not-applicable' | null;
   usageObservedAtMs: number | null; entitlementObservedAtMs: number | null };
 export type SelectorStatus = {
-  mode: Mode; blockedReason: string | null; supportedVersions: { opencode: string; openchamber: string };
+  mode: Mode; blockedReason: string | null; usesFiveHourPriority: boolean;
+  supportedVersions: { opencode: string; openchamber: string };
   activeCredentialID: string | null; activeLabel: string | null; nextCredentialID: string | null;
   snapshotAgeMs: number | null; exclusions: { credentialID: string; code: string }[];
   holdsCount: number; lastSwitch: { atMs: number; credentialID: string } | null;
@@ -44,7 +45,7 @@ export class SelectorCoordinator {
   private holds = new Map<string, string>();
   private operations = new Map<string, { signature: string; result: Promise<unknown>; settled: boolean }>();
   private chains = new Map<string, { attempt: number; failed: Set<string>; locationKey: string; sessionID: string; startedAtMs: number }>();
-  private view: SelectorStatus = { mode: 'paused', blockedReason: 'paused', supportedVersions,
+  private view: SelectorStatus = { mode: 'paused', blockedReason: 'paused', usesFiveHourPriority: true, supportedVersions,
     activeCredentialID: null, activeLabel: null, nextCredentialID: null, snapshotAgeMs: null, exclusions: [], holdsCount: 0,
     lastSwitch: null, recentHistory: [], checking: false, accounts: [], snapshotGeneratedAtMs: null, nativeObservedAtMs: null };
   constructor(private readonly dependencies: CoordinatorDependencies) {}
@@ -81,6 +82,7 @@ export class SelectorCoordinator {
       this.view.snapshotGeneratedAtMs = result.snapshot.generatedAtMs;
       this.view.accounts = result.snapshot.accounts.map(row => ({ credentialID: row.credentialID, label: row.label,
         expiresAtMs: row.entitlement?.expiresAtMs ?? null, fiveHourRemaining: row.usage?.fiveHour.remainingPercent ?? null,
+        fiveHourResetAtMs: row.usage?.fiveHour.resetAtMs ?? null,
         sevenDayRemaining: row.usage?.sevenDay.state === 'not-applicable' ? 'not-applicable' : row.usage?.sevenDay.remainingPercent ?? null,
         usageObservedAtMs: row.usage?.observedAtMs ?? null, entitlementObservedAtMs: row.entitlement?.observedAtMs ?? null }));
     } else { this.view.accounts = []; this.view.snapshotGeneratedAtMs = null; }

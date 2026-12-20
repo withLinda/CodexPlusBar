@@ -79,8 +79,10 @@ test('50 simultaneous triggers coalesce into one verified native activation', as
   expect(h.activations).toEqual(['credential-a']);
   expect(decisions.every(value => value.action === 'activate' || value.action === 'keep')).toBe(true);
 });
-test('weekly priority drives paused preview and prompt selection, then falls back after observed use', async () => {
+test('with equal days, preview and Auto prefer full weekly quota, then the sooner 5H reset after use', async () => {
   const h = await harness(), snapshot = structuredClone(fixture);
+  snapshot.accounts[0]!.entitlement!.expiresAtMs = snapshot.accounts[1]!.entitlement!.expiresAtMs! + 11_000;
+  snapshot.accounts[0]!.usage!.fiveHour.resetAtMs = now + 10 * 60_000;
   snapshot.accounts[1]!.usage!.sevenDay = { state: 'available', remainingPercent: 100, resetAtMs: now + 604_800_000 };
   h.update(snapshot); h.setActive('credential-a');
   expect(await h.coordinator.recheck('weekly-preview')).toMatchObject({ mode: 'paused', nextCredentialID: 'credential-b' });
@@ -93,6 +95,23 @@ test('weekly priority drives paused preview and prompt selection, then falls bac
   h.update(snapshot);
   expect(await h.coordinator.requestSelection('snapshot', '/one')).toMatchObject({ action: 'activate', credentialID: 'credential-a' });
   expect(h.activations).toEqual(['credential-b', 'credential-a']);
+});
+test('the paused 5H choice is rechecked if the reset passes during identity verification', async () => {
+  const h = await harness(), snapshot = structuredClone(fixture);
+  const a = snapshot.accounts[0]!, b = snapshot.accounts[1]!;
+  a.entitlement!.expiresAtMs = b.entitlement!.expiresAtMs! + 30_000;
+  a.usage!.fiveHour.resetAtMs = now + 1000;
+  h.update(snapshot);
+  expect(await h.coordinator.recheck('preview')).toMatchObject({ mode: 'paused', nextCredentialID: 'credential-a' });
+  expect(h.activations).toEqual([]);
+  await h.coordinator.setMode('auto', 'enable');
+  const resolve = gate(); h.setResolveGate(resolve);
+  const pending = h.coordinator.requestSelection('prompt'); await h.resolveStarted.promise;
+  h.dependencies.now = () => now + 1000;
+  resolve.resolve();
+  expect(await pending).toMatchObject({ action: 'keep', credentialID: 'credential-b',
+    exclusions: expect.arrayContaining([{ credentialID: 'credential-a', code: 'reset-unconfirmed' }]) });
+  expect(h.activations).toEqual([]);
 });
 test('late A failure while healthy B active persists A exhaustion and retries B without activation', async () => {
   const h = await harness(); await h.coordinator.setMode('auto', 'enable');
@@ -137,7 +156,8 @@ test('status exposes bounded account evidence without identities, and recheck ob
   await h.coordinator.recheck('inspect');
   const status = h.coordinator.status();
   expect(status.accounts[0]).toMatchObject({ credentialID: 'credential-a', expiresAtMs: fixture.accounts[0]!.entitlement!.expiresAtMs,
-    fiveHourRemaining: fixture.accounts[0]!.usage!.fiveHour.remainingPercent });
+    fiveHourRemaining: fixture.accounts[0]!.usage!.fiveHour.remainingPercent, fiveHourResetAtMs: now + 3_600_000 });
+  expect(status.accounts[2]).toMatchObject({ fiveHourResetAtMs: null });
   expect(JSON.stringify(status)).not.toContain(fixture.accounts[0]!.identityKey);
   expect(JSON.stringify(status)).not.toContain(fixture.accounts[0]!.accountID);
   await h.coordinator.beginMaintenance('hold', 'manual-account-change');

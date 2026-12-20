@@ -1,17 +1,25 @@
 import { connectHost } from '@openchamber/sdk';
 import { applyHostReady, mountButton } from '@openchamber/sdk/ui';
+import { limits } from '../shared/contracts.js';
+import { wholeDaysLeft } from '../shared/expiry.js';
+import type { PublicStatus } from '../shared/status.js';
 import { PanelControl, type PanelState } from './control.js';
 
 const host = connectHost();
 const node = (id: string) => document.getElementById(id)!;
 const set = (id: string, value: string) => { if (node(id).textContent !== value) node(id).textContent = value; };
 const age = (time: number | null) => time === null ? 'unknown' : Date.now() - time < 60_000 ? 'just now' : `${Math.floor(Math.max(0, Date.now() - time) / 60_000)}m ago`;
-const expiryText = (time: number | null) => {
+const expiryText = (time: number | null, now: number) => {
   if (time === null) return 'Unknown expiry';
-  const remaining = time - Date.now();
+  const remaining = time - now;
   if (remaining <= 0) return 'Expired';
-  const hours = Math.floor(remaining / 3_600_000), days = Math.floor(hours / 24);
+  const hours = Math.floor(remaining / 3_600_000), days = wholeDaysLeft(time, now);
   return days > 0 ? `Expires in ${days}d ${hours % 24}h` : hours > 0 ? `Expires in ${hours}h` : 'Expires in less than 1h';
+};
+const resetText = (remainingMs: number) => {
+  const minutes = Math.ceil(remainingMs / 60_000), hours = Math.floor(minutes / 60);
+  if (!hours) return `resets in ${minutes}m`;
+  return `resets in ${hours}h` + (minutes % 60 ? ` ${minutes % 60}m` : '');
 };
 const messages: Record<string, string> = {
   paused: 'Auto is paused. Your native account stays selected.', maintenance: 'Sign-in maintenance holds Auto paused. Finish the operation in CodexPlusBar before resuming.',
@@ -48,19 +56,31 @@ function render(state: PanelState) {
   const s = state.status, pending = state.pending !== null;
   const unverified = state.phase === 'unavailable' || state.phase === 'loading';
   const blocked = s?.blockedReason && s.blockedReason !== 'paused';
-  const stale = s?.snapshotGeneratedAtMs != null && Date.now() - s.snapshotGeneratedAtMs > 90_000;
+  const now = Date.now();
+  const stale = s?.snapshotGeneratedAtMs != null && now - s.snapshotGeneratedAtMs > limits.heartbeatAgeMs;
+  const oldStatus = s?.usesFiveHourPriority === false;
+  const reload = s?.mode === 'auto' ? 'Pause Auto, then reload Account Priority.' : 'Reload Account Priority to use the 5H reset rule.';
+  set('intro', oldStatus ? `An older plugin is running. ${reload}` :
+    'Among accounts with quota: fewest days to expiry, then 100% weekly quota, then the soonest 5H reset.');
   set('mode', state.phase === 'pending' ? 'Waiting for acknowledgement' : state.phase === 'unconfirmed' ? 'Unconfirmed' : unverified ? 'Unavailable' : blocked ? 'Blocked' : s?.mode === 'auto' ? 'Auto' : 'Paused');
   modeButton.update({ label: s?.mode === 'auto' ? 'Pause Auto' : s?.lastSwitch || s?.holdsCount ? 'Resume Auto' : 'Enable Auto',
-    disabled: pending || unverified || (!s || (s.holdsCount > 0 && s.mode !== 'auto')), loading: state.phase === 'pending' && state.pending?.route === 'mode' });
+    disabled: pending || unverified || !s || (s.mode !== 'auto' && (oldStatus || s.holdsCount > 0)),
+    loading: state.phase === 'pending' && state.pending?.route === 'mode' });
   recheck.update({ label: state.phase === 'unavailable' ? 'Reconnect' : 'Recheck', disabled: pending || state.phase === 'loading',
     loading: state.phase === 'pending' && state.pending?.route === 'recheck' });
   node('retry-control').hidden = state.phase !== 'unconfirmed'; retry.update({ disabled: state.phase === 'pending' });
   set('notice', state.error ?? (state.phase === 'pending' ? 'Waiting for the selector to finish outstanding work. The control is not acknowledged yet.' :
-    stale ? reason('publisher-stale') : s?.blockedReason ? reason(s.blockedReason) : s ? 'Auto uses verified expiry and quota. Native OAuth refresh remains managed by OpenCode.' : 'Connecting to the local selector…'));
+    stale ? reason('publisher-stale') : s?.blockedReason ? reason(s.blockedReason) : s ? '' : 'Connecting to the local selector…'));
   node('notice').dataset.tone = state.error || blocked || stale ? 'warning' : 'neutral';
   const label = (id: string | null) => s?.accounts.find(row => row.credentialID === id)?.label || (id ? 'Unmapped native account' : 'None verified');
+  const currentReset = (row: PublicStatus['accounts'][number]) =>
+    !stale && !unverified && row.fiveHourResetAtMs !== null && row.fiveHourResetAtMs > now &&
+    row.usageObservedAtMs !== null && now - row.usageObservedAtMs <= limits.usageAgeMs ? row.fiveHourResetAtMs : null;
+  const next = s?.accounts.find(row => row.credentialID === s.nextCredentialID);
+  const previewReady = s && !oldStatus && !stale && !unverified && (s.nextCredentialID === null ||
+    (next && currentReset(next) !== null && next.expiresAtMs !== null && next.expiresAtMs > now));
   set('active', s ? `${s.activeLabel || label(s.activeCredentialID)} · checked ${age(s.nativeObservedAtMs)}` : 'Not yet verified');
-  set('next', s && !stale && !unverified ? label(s.nextCredentialID) : 'Not yet verified');
+  set('next', previewReady ? label(s.nextCredentialID) : 'Not yet verified');
   set('freshness', s ? `Published ${age(s.snapshotGeneratedAtMs)}` : 'Waiting for CodexPlusBar');
   set('count', s ? String(s.accounts.length) : '');
   const rows = (s?.accounts ?? []).map(account => {
@@ -68,17 +88,26 @@ function render(state: PanelState) {
     const heading = document.createElement('div'); heading.className = 'account-heading';
     const name = document.createElement('span'); name.className = 'account-name'; name.textContent = account.label || 'Unnamed account'; heading.append(name);
     const tags = [account.credentialID === s?.activeCredentialID ? 'Native active' : null,
-      account.credentialID === s?.nextCredentialID && !stale && !unverified ? 'Next eligible' : null].filter(Boolean);
+      previewReady && account === next ? 'Next eligible' : null].filter(Boolean);
     for (const tag of tags) { const el = document.createElement('span'); el.className = 'tag'; el.dataset.active = String(tag === 'Native active'); el.textContent = tag; heading.append(el); }
     item.append(heading);
-    const expiry = document.createElement('p'); expiry.className = 'expiry'; expiry.textContent = expiryText(account.expiresAtMs);
+    const expiry = document.createElement('p'); expiry.className = 'expiry'; expiry.textContent = expiryText(account.expiresAtMs, now);
     if (account.expiresAtMs !== null) expiry.title = new Date(account.expiresAtMs).toLocaleString();
     item.append(expiry);
     const quotas = document.createElement('div'); quotas.className = 'quotas';
     for (const [title, value] of [['5H', account.fiveHourRemaining], ['7D', account.sevenDayRemaining]] as const) {
       const group = document.createElement('span'), caption = document.createElement('span'), amount = document.createElement('strong');
       caption.className = 'muted'; caption.textContent = title; amount.textContent = value === null ? 'Unknown' : value === 'not-applicable' ? 'Not applicable' : `${value}% left`;
-      group.append(caption, amount); quotas.append(group);
+      group.append(caption, amount);
+      const reset = title === '5H' ? currentReset(account) : null;
+      if (reset !== null) {
+        const countdown = document.createElement('span');
+        countdown.className = 'muted';
+        countdown.textContent = `· ${resetText(reset - now)}`;
+        countdown.title = new Date(reset).toLocaleString();
+        group.append(countdown);
+      }
+      quotas.append(group);
     }
     item.append(quotas);
     const evidence = document.createElement('p'); evidence.className = 'evidence muted'; evidence.textContent = `Quota ${age(account.usageObservedAtMs)} · expiry ${age(account.entitlementObservedAtMs)}`; item.append(evidence);

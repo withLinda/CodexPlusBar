@@ -2,8 +2,12 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{margin:0}iframe{border:0;width:100%;height:1100px}</style><iframe src="/panel/index.html"></iframe><script>
+const html = `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,"><style>body{margin:0}iframe{border:0;width:100%;height:1100px}</style><iframe src="/panel/index.html"></iframe><script>
 const now=Date.now(); const status={mode:'paused',blockedReason:'paused',activeCredentialID:'b',activeLabel:'Work account',nextCredentialID:'a',snapshotAgeMs:0,holdsCount:0,checking:false,supportedVersions:{opencode:'2.2.6',openchamber:'2.7.0'},lastSwitch:null,recentHistory:[],snapshotGeneratedAtMs:now,nativeObservedAtMs:now,exclusions:[{credentialID:'c',code:'five-hour-empty'}],accounts:[{credentialID:'a',label:'Personal account',expiresAtMs:now+86400000,fiveHourRemaining:72,sevenDayRemaining:41,usageObservedAtMs:now-120000,entitlementObservedAtMs:now-3600000},{credentialID:'b',label:'Work account',expiresAtMs:now+86400000*6,fiveHourRemaining:90,sevenDayRemaining:'not-applicable',usageObservedAtMs:now-60000,entitlementObservedAtMs:now-3600000},{credentialID:'c',label:'Long-labelled shared research account@example.test',expiresAtMs:null,fiveHourRemaining:0,sevenDayRemaining:20,usageObservedAtMs:now,entitlementObservedAtMs:null}]};
+status.usesFiveHourPriority=true;
+status.accounts[0].fiveHourResetAtMs=now+10*60000;
+status.accounts[1].fiveHourResetAtMs=now+4*3600000;
+status.accounts[2].fiveHourResetAtMs=now+90*60000;
 window.testStatus=status; window.delayControl=0; window.failControl=false;
 const dark=new URL(location.href).searchParams.has('dark'); const bg=dark?'#232a2e':'#f5f3ed',fg=dark?'#d3c6aa':'#46504b',muted=dark?'#9da9a0':'#636d65';
 const tokens={background:bg,elevated:bg,foreground:fg,muted,subtle:muted,border:dark?'#414b50':'#d4d7cf',hover:dark?'#343f44':'#e4e8de',selection:'#405344',focus:'#7f9d67',primary:'#a7c080',mutedSurface:dark?'#2d363b':'#e8ede2',elevatedForeground:fg,active:'#405344',selectionForeground:fg,primaryForeground:'#232a2e',primaryText:dark?'#a7c080':'#50712e',successText:dark?'#a7c080':'#50712e',warningText:dark?'#dbbc7f':'#7d5d1e',errorText:'#d65d5d',infoText:muted,success:'#a7c080',warning:'#dbbc7f',error:'#d65d5d',info:muted,font:'system-ui,sans-serif',mono:'monospace',radius:'6px'};

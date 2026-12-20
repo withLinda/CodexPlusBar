@@ -26,6 +26,7 @@ export class PanelControl {
   }
   async command(route: 'mode' | 'recheck', mode?: 'auto' | 'paused') {
     if (this.state.pending) return;
+    if (mode === 'auto' && !this.state.status?.usesFiveHourPriority) return;
     this.generation++;
     this.publish({ pending: { route, body: { operationID: crypto.randomUUID(), ...(mode ? { mode } : {}) } } });
     await this.retry();

@@ -16,6 +16,28 @@ test('Pause remains pending with previous auto status until acknowledged', async
   expect(model.state).toMatchObject({ phase: 'ready', status: { mode: 'paused' }, pending: null });
 });
 
+test('an older plugin can be paused but cannot resume Auto until it reports the 5H rule', async () => {
+  const modes: string[] = [];
+  let response: Record<string, unknown> = { ...status(), mode: 'auto', blockedReason: null };
+  delete response.usesFiveHourPriority;
+  const model = new PanelControl(async request => {
+    if (request.body) {
+      const { mode } = JSON.parse(request.body);
+      modes.push(mode);
+      response.mode = mode;
+    }
+    return { status: 200, body: JSON.stringify(response) };
+  });
+  await model.load();
+  await model.command('mode', 'paused');
+  await model.command('mode', 'auto');
+  expect(modes).toEqual(['paused']);
+  response = status();
+  await model.load();
+  await model.command('mode', 'auto');
+  expect(modes).toEqual(['paused', 'auto']);
+});
+
 test('lost acknowledgement preserves operation ID for explicit retry and blocks competing commands', async () => {
   const bodies: unknown[] = [];
   const model = new PanelControl(async input => {
@@ -37,11 +59,13 @@ test('late read cannot overwrite acknowledged command and malformed status is ne
   read.resolve({ status: 200, body: JSON.stringify({ ...status(), mode: 'auto' }) }); await loading;
   expect(model.state.status?.mode).toBe('paused');
   const invalid = new PanelControl(async () => ({ status: 200, body: '{}' }));
-  await invalid.command('mode', 'auto'); expect(invalid.state.phase).toBe('unconfirmed');
+  await invalid.command('mode', 'paused'); expect(invalid.state.phase).toBe('unconfirmed');
 });
 
 test('verified control refusal releases pending state and displays the blocking reason', async () => {
-  const model = new PanelControl(async () => ({ status: 409, body: JSON.stringify({ code: 'control-conflict', status: { ...status(), blockedReason: 'competing-switcher' } }) }));
+  const model = new PanelControl(async input => input.method === 'GET' ? { status: 200, body: JSON.stringify(status()) } :
+    { status: 409, body: JSON.stringify({ code: 'control-conflict', status: { ...status(), blockedReason: 'competing-switcher' } }) });
+  await model.load();
   await model.command('mode', 'auto');
   expect(model.state).toMatchObject({ phase: 'ready', pending: null, status: { blockedReason: 'competing-switcher' } });
 });

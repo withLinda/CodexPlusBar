@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, vi } from 'vitest';
-import { acquireOwnership, implementationVersion, type OwnershipOptions } from '../src/plugin/ownership.js';
+import { acquireOwnership, type OwnershipOptions } from '../src/plugin/ownership.js';
 import { initialState } from '../src/plugin/state-store.js';
 import type { NativeAccess } from '../src/plugin/coordinator.js';
 const adapter = (locationKey: string): NativeAccess => ({ locationKey, version: () => '2.2.6', compatibilityIssue: () => null, pluginIDs: async () => [],
@@ -60,11 +60,11 @@ test('same-location reload releases its adapter when the original acquisition de
   } finally { await first.detach(); await duplicate.detach(); await other.detach(); await rm(input.directory!, { recursive: true, force: true }); }
 });
 
-test('incompatible global implementation never shares or replaces owner', async () => {
+test('a weekly-first owner cannot silently handle the new priority order', async () => {
   const input = await options();
-  const first = await acquireOwnership(adapter('/one'), input);
+  const first = await acquireOwnership(adapter('/one'), { ...input, version: 'expiry-selector-v1.1' });
   try {
-    await expect(acquireOwnership(adapter('/two'), { ...input, version: implementationVersion + '-other' })).rejects.toThrow('implementation');
+    await expect(acquireOwnership(adapter('/two'), input)).rejects.toThrow('implementation');
     expect((await stat(join(input.directory!, 'runtime.json'))).isFile()).toBe(true);
   } finally { await first.detach(); await rm(input.directory!, { recursive: true, force: true }); }
 });
