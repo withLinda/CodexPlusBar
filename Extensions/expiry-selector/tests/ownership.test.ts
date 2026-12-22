@@ -60,9 +60,9 @@ test('same-location reload releases its adapter when the original acquisition de
   } finally { await first.detach(); await duplicate.detach(); await other.detach(); await rm(input.directory!, { recursive: true, force: true }); }
 });
 
-test('a weekly-first owner cannot silently handle the new priority order', async () => {
+test.each(['expiry-selector-v1.1', 'expiry-selector-v1.2', 'expiry-selector-v1.3'])('an older owner (%s) cannot silently handle the new priority order', async version => {
   const input = await options();
-  const first = await acquireOwnership(adapter('/one'), { ...input, version: 'expiry-selector-v1.1' });
+  const first = await acquireOwnership(adapter('/one'), { ...input, version });
   try {
     await expect(acquireOwnership(adapter('/two'), input)).rejects.toThrow('implementation');
     expect((await stat(join(input.directory!, 'runtime.json'))).isFile()).toBe(true);

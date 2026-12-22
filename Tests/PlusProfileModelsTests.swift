@@ -211,6 +211,37 @@ struct PlusProfileModelsTests {
         ])
     }
 
+    @Test(arguments: [
+        "not a link", "mail.example.com", "file:///tmp/inbox", "https:///", "https://%20",
+        "https://mail.example.com/%zz", "http://mail.example.com:99999",
+        "https://mail.example.com%2Finbox", "https://mail.example.com%3A443",
+        "https://[bad]/inbox", "https://mail.example.com:4444444444444444444444444444/",
+        "https://trusted.example@other.example/",
+    ])
+    func bulkProfileImportFlagsInvalidEmailLinkOnItsOwnLine(link: String) {
+        let preview = BulkProfileImporter.preview(from: """
+        alpha@example.com|password|SECRET
+
+        beta@example.com|password|SECRET|\(link)
+        gamma@example.com|password|SECRET|https://mail.example.com/inbox
+        """)
+
+        #expect(preview.canSubmit == false)
+        #expect(preview.issues == [
+            BulkProfileImportIssue(lineNumber: 3, message: "Use an HTTP or HTTPS email link"),
+        ])
+        #expect(preview.entries.map(\.email) == ["alpha@example.com", "gamma@example.com"])
+    }
+
+    @Test
+    func bulkProfileImportAllowsEncodedQueryValuesAndIPv6Hosts() throws {
+        let link = "https://[::1]:8443/inbox?folder=team%2Finbox&email=me%40example.com"
+        let preview = BulkProfileImporter.preview(from: "me@example.com|password|SECRET|\(link)")
+
+        try #require(preview.canSubmit)
+        #expect(preview.entries.first?.emailLink == link)
+    }
+
     @Test(arguments: ["\n", "\r\n", "\r"])
     func bulkProfileImportParsesNumberedThreeLineBlocks(lineEnding: String) {
         let text = """
@@ -357,19 +388,21 @@ struct PlusProfileModelsTests {
             missing-pipes@example.com password JBSWY3DPEHPK3PXP
             |blank-email|JBSWY3DPEHPK3PXP
             empty-code@example.com|password|
+            extra@example.com|password|SECRET|https://mail.example.com|extra
             """
         )
 
         #expect(preview.entries.map(\.email) == ["valid@example.com"])
         #expect(preview.canSubmit == false)
         #expect(preview.countText == "1 profile ready")
-        #expect(preview.issues.map(\.lineNumber) == [2, 3, 4])
+        #expect(preview.issues.map(\.lineNumber) == [2, 3, 4, 5])
         #expect(preview.issues.map(\.message) == [
-            "Use email|password|2FA or three lines: email, password, 2FA",
+            "Use email|password|2FA[|email link] or three lines: email, password, 2FA",
             "Email is empty",
             "2FA code is empty",
+            "Use email|password|2FA[|email link] or three lines: email, password, 2FA",
         ])
-        #expect(preview.issueSummary == "Fix lines 2, 3, 4")
+        #expect(preview.issueSummary == "Fix lines 2, 3, 4, 5")
     }
 
     @Test

@@ -17,7 +17,7 @@ export function publicStatus(v: any): PublicStatus {
       !nullableNumber(v.snapshotGeneratedAtMs) || !nullableNumber(v.nativeObservedAtMs) || !Array.isArray(v.accounts) || v.accounts.length > 256 ||
       !Array.isArray(v.exclusions) || v.exclusions.length > 512 || !Array.isArray(v.recentHistory) || v.recentHistory.length > 100) invalid();
   return { mode: v.mode, blockedReason: v.blockedReason, activeCredentialID: v.activeCredentialID, activeLabel: v.activeLabel,
-    usesFiveHourPriority: v.usesFiveHourPriority === true,
+    prioritizesQuotaBeforeExpiry: v.prioritizesQuotaBeforeExpiry === true,
     nextCredentialID: v.nextCredentialID, snapshotAgeMs: v.snapshotAgeMs, holdsCount: v.holdsCount, checking: v.checking,
     supportedVersions: { opencode: v.supportedVersions.opencode, openchamber: v.supportedVersions.openchamber },
     snapshotGeneratedAtMs: v.snapshotGeneratedAtMs, nativeObservedAtMs: v.nativeObservedAtMs,

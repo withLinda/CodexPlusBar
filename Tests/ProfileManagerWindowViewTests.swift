@@ -442,6 +442,7 @@ struct ProfileManagerWindowViewTests {
 
     @Test(arguments: [
         "1. alpha@example.com|password-a|SECRETONE\n2. beta@example.com|password-b|SECRETTWO",
+        "1. alpha@example.com|password-a|SECRETONE|https://mail.example.com\n2. beta@example.com|password-b|SECRETTWO|",
         "1. alpha@example.com\npassword-a\nSECRETONE\n\n2. beta@example.com\npassword-b\nSECRETTWO",
     ])
     func bulkImportSheetPresentationKeepsSubmitStateObvious(text: String) {

@@ -492,7 +492,7 @@ final class PlusProfileController {
             PlusProfile(
                 id: UUID(),
                 label: entry.email,
-                emailLink: BulkProfileImporter.twoFactorLiveLink,
+                emailLink: entry.emailLink ?? BulkProfileImporter.twoFactorLiveLink,
                 detectedNote: nil,
                 password: entry.password,
                 twoFactorCode: entry.twoFactorCode,

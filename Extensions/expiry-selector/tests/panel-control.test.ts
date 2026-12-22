@@ -2,6 +2,7 @@ import { expect, test } from 'vitest';
 import { PanelControl } from '../src/panel/control.js';
 import { SelectorCoordinator } from '../src/plugin/coordinator.js';
 import { initialState } from '../src/plugin/state-store.js';
+import { publicStatus } from '../src/shared/status.js';
 const status = () => new SelectorCoordinator({ now: Date.now, owns: () => true, readSnapshot: async () => ({ ok: false, code: 'snapshot-missing' }),
   loadState: async () => initialState(), saveState: async () => {} }).status();
 
@@ -16,10 +17,21 @@ test('Pause remains pending with previous auto status until acknowledged', async
   expect(model.state).toMatchObject({ phase: 'ready', status: { mode: 'paused' }, pending: null });
 });
 
-test('an older plugin can be paused but cannot resume Auto until it reports the 5H rule', async () => {
+test.each(['usesFiveHourPriority', 'prefersFullFiveHourQuota'])('status does not enable an expiry-first panel via %s', flag => {
+  const plugin = status();
+  for (const reply of [plugin, publicStatus(plugin)]) {
+    expect(reply).not.toHaveProperty(flag, true);
+  }
+});
+
+test.each([
+  { usesFiveHourPriority: false, prefersFullFiveHourQuota: false },
+  { usesFiveHourPriority: true, prefersFullFiveHourQuota: false },
+  { usesFiveHourPriority: true, prefersFullFiveHourQuota: true },
+])('an expiry-first plugin can pause but cannot resume Auto: %o', async legacy => {
   const modes: string[] = [];
-  let response: Record<string, unknown> = { ...status(), mode: 'auto', blockedReason: null };
-  delete response.usesFiveHourPriority;
+  let response: Record<string, unknown> = { ...status(), mode: 'auto', blockedReason: null, ...legacy };
+  delete response.prioritizesQuotaBeforeExpiry;
   const model = new PanelControl(async request => {
     if (request.body) {
       const { mode } = JSON.parse(request.body);

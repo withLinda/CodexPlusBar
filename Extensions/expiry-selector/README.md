@@ -1,12 +1,13 @@
 # Account Priority for OpenChamber
 
-Account Priority 0.4.0 considers only verified OpenAI accounts with usable five-hour (5H) and, where applicable, weekly (7D) quota. **Next eligible** and **Auto** use the same order:
+Account Priority 0.6.0 considers only verified OpenAI accounts with usable five-hour (5H) and, where applicable, weekly (7D) quota. **Next eligible** and **Auto** use the same order:
 
-1. **Fewest whole days until subscription expiry.** For example, 18d 2h and 18d 23h both count as 18 days. Less than 24 hours counts as zero days.
-2. **100% weekly quota left.** Among accounts with the same number of days left, prefer those with exactly 100% of their weekly quota. A weekly limit that does not apply gets no preference.
-3. **Soonest 5H reset.** If the first two rules tie, prefer the account whose five-hour quota resets first. For example, 10 minutes wins over 4 hours, even if the second account has more quota left.
+1. **100% weekly quota left.** Prefer accounts with exactly 100% of their weekly quota left. Accounts without a weekly limit get no preference here.
+2. **100% 5H quota left.** If the weekly check ties, prefer accounts with exactly 100% of their 5H quota left. Once a refresh shows 99% or less, the account loses this preference.
+3. **Soonest 5H reset.** If both quota checks tie, prefer the earlier reset, even if that subscription expires later.
+4. **Fewest whole days until subscription expiry.** Compare days only when the 5H reset times also match. For example, 18d 2h and 18d 23h both count as 18 days. Less than 24 hours counts as zero days.
 
-The panel shows the 5H countdown in minutes. Selection uses the exact reset time. Hover over the countdown to see the date and time. If all three rules tie, the current eligible account stays selected. Otherwise the plugin breaks the tie by account identity, so the result stays the same if the list order changes.
+The panel shows the 5H countdown in minutes. Selection uses the exact reset time. Hover over the countdown to see the date and time. If all four rules tie, the current eligible account stays selected. If it is outside the tie, the plugin uses account identity so the result stays the same if the list order changes.
 
 Expired subscriptions, exhausted quota, and missing, stale or conflicting data cannot qualify an account. After a reset, CodexPlusBar must confirm fresh quota before Auto can select that account again. OpenCode still manages OAuth refresh.
 
@@ -24,9 +25,11 @@ npm --prefix Extensions/expiry-selector run verify:package
 
 On a clean checkout, run `make test AGENT_NAME=expiry-selector` first. Swift contract tests generate the ignored cross-language export fixture. Runtime tests require an OpenChamber macOS bundle and run with synthetic credentials in isolated homes. Set `EXPIRY_TEST_OPENCHAMBER_APP=/absolute/path/OpenChamber.app` to validate a downloaded or future bundle without installing it. Packaged tests remap only the control-port constant in private plugin/service copies, retaining the occupied-port collision test while leaving the installed selector running and `dist/` unchanged.
 
+If the test runtime reports `provider.no-route`, set `EXPIRY_TEST_MODEL` to an OpenAI model ID listed by that runtime. The tests send requests only to the local fake provider.
+
 The built `dist/` folder is the extension. Do not install the source directory or `.runtime/` probes. Packaging verification must pass before installation.
 
-Every CodexPlusBar release includes [the current extension ZIP](https://github.com/withLinda/CodexPlusBar/releases/latest/download/expiry-selector.zip). Extract it and select its `expiry-selector/` folder when installing. The archive contains only the eight verified distribution files; its `package.json` records the extension version. `SHA256SUMS` in the same release covers both the ZIP and DMG.
+CodexPlusBar 1.7.20 includes [Account Priority 0.6.0](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.20/expiry-selector.zip). Ranking quota and reset time before expiry requires **0.6.0 or later**. Pause Auto before updating. Extract the ZIP, install the `expiry-selector/` folder in OpenChamber, and reload the extension. Check the version in `expiry-selector/package.json`. `SHA256SUMS` in the same release covers both the ZIP and DMG.
 
 `make cloud-dmg` rebuilds and verifies this extension and prepares all three release assets. To prepare assets from an already notarized DMG, run `make release-assets RELEASE_DMG=/path/to/CodexPlusBar.dmg RELEASE_ASSETS=/path/to/new/github`. This installs the locked dependencies and builds from the current source checkout. See the [release runbook](../../docs/releases/cloudkit-dmg-runbook.md#github-release-assets).
 
@@ -36,7 +39,7 @@ The historical acceptance archive was `output/expiry-selector-0.1.0.zip`; `docs/
 
 - **Capability-based compatibility, with no OpenCode version pin.** OpenChamber 2.7.0+ extension API 1 is required. Auto checks the native account APIs, successful registration of all five request/retry hooks, and the lifecycle event subscription in every attached location. Compatible future releases need no extension update merely because their version changed. Missing APIs, failed hooks, or a lost event subscription block Auto with a specific reason; breaking API behavior can still require an extension update. See [runtime evidence](docs/runtime-compatibility.md) for releases actually tested.
 - Native `chatgpt-browser` and `chatgpt-headless` OAuth connections with matching access-token and account metadata identities. No independent OAuth storage or refresh implementation.
-- Native selection is global across locations. Prompt admission and primary retry are guarded; this does not promise per-session account isolation or exact expiry ordering for every synthetic/tool continuation.
+- Native selection is global across locations. The plugin checks account priority before a prompt and on primary retry. Sessions can share an account, and the ranking may not apply to every automatic follow-up or tool call.
 - Retries use the account observed on the actual primary HTTP/WS request. Title and other background work never spend another account's quota retry budget. Unrecognized failures retain native retry handling.
 - Recheck rereads published observations and native inventory. Refresh CodexPlusBar for new usage/expiry evidence. Publisher heartbeat older than 90 seconds, usage older than 15 minutes, and entitlement older than 24 hours are ineligible.
 - If no candidate qualifies, the current native account remains selected and native error handling continues.

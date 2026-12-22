@@ -58,10 +58,10 @@ function render(state: PanelState) {
   const blocked = s?.blockedReason && s.blockedReason !== 'paused';
   const now = Date.now();
   const stale = s?.snapshotGeneratedAtMs != null && now - s.snapshotGeneratedAtMs > limits.heartbeatAgeMs;
-  const oldStatus = s?.usesFiveHourPriority === false;
-  const reload = s?.mode === 'auto' ? 'Pause Auto, then reload Account Priority.' : 'Reload Account Priority to use the 5H reset rule.';
+  const oldStatus = s?.prioritizesQuotaBeforeExpiry === false;
+  const reload = s?.mode === 'auto' ? 'Pause Auto, then reload Account Priority.' : 'Reload Account Priority to rank quota before expiry.';
   set('intro', oldStatus ? `An older plugin is running. ${reload}` :
-    'Among accounts with quota: fewest days to expiry, then 100% weekly quota, then the soonest 5H reset.');
+    'Among accounts with quota: 100% weekly quota, then 100% 5H quota, then the soonest 5H reset, then fewest days to expiry.');
   set('mode', state.phase === 'pending' ? 'Waiting for acknowledgement' : state.phase === 'unconfirmed' ? 'Unconfirmed' : unverified ? 'Unavailable' : blocked ? 'Blocked' : s?.mode === 'auto' ? 'Auto' : 'Paused');
   modeButton.update({ label: s?.mode === 'auto' ? 'Pause Auto' : s?.lastSwitch || s?.holdsCount ? 'Resume Auto' : 'Enable Auto',
     disabled: pending || unverified || !s || (s.mode !== 'auto' && (oldStatus || s.holdsCount > 0)),

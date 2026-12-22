@@ -54,14 +54,17 @@ export function selectAccount(input: SelectionInput): SelectionDecision {
     else eligible.push(row);
   }
   eligible.sort((a, b) => {
-    const days = wholeDaysLeft(a.entitlement!.expiresAtMs!, input.nowMs) - wholeDaysLeft(b.entitlement!.expiresAtMs!, input.nowMs);
-    if (days) return days;
     const aWeekly = a.usage!.sevenDay, bWeekly = b.usage!.sevenDay;
     const aFullWeekly = aWeekly.state === 'available' && aWeekly.remainingPercent === 100;
     const bFullWeekly = bWeekly.state === 'available' && bWeekly.remainingPercent === 100;
     if (aFullWeekly !== bFullWeekly) return aFullWeekly ? -1 : 1;
-    const reset = a.usage!.fiveHour.resetAtMs - b.usage!.fiveHour.resetAtMs;
+    const aFiveHour = a.usage!.fiveHour, bFiveHour = b.usage!.fiveHour;
+    const aFullFiveHour = aFiveHour.remainingPercent === 100, bFullFiveHour = bFiveHour.remainingPercent === 100;
+    if (aFullFiveHour !== bFullFiveHour) return aFullFiveHour ? -1 : 1;
+    const reset = aFiveHour.resetAtMs - bFiveHour.resetAtMs;
     if (reset) return reset;
+    const days = wholeDaysLeft(a.entitlement!.expiresAtMs!, input.nowMs) - wholeDaysLeft(b.entitlement!.expiresAtMs!, input.nowMs);
+    if (days) return days;
     if (a.credentialID === input.activeCredentialID) return -1;
     if (b.credentialID === input.activeCredentialID) return 1;
     return a.identityKey < b.identityKey ? -1 : a.identityKey > b.identityKey ? 1 : a.credentialID < b.credentialID ? -1 : 1;

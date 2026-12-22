@@ -1057,8 +1057,40 @@ struct PlusProfileControllerTests {
         #expect(persisted[2].twoFactorCode == "SECOND2FASECRET")
     }
 
+    @Test
+    func importProfilesSavesEachEmailLinkAndDefaultsOnlyMissingOrBlankLinks() throws {
+        let store = ProfileCatalogStore(fileURL: makeTemporaryDirectory().appendingPathComponent("profiles.json"))
+        let controller = PlusProfileController(
+            catalogStore: store,
+            dataService: StubPlusProfileDataService(refreshResults: [:]),
+            autoStart: false
+        )
+        let link = "https://mail.example.com/inbox?email=alpha%2Btag%40example.com&filter=a+b%26c"
+        let preview = controller.importProfiles(from: """
+        1. alpha+tag@example.com|first%password|FIRSTSECRET| \(link)
+        beta@example.com|second-password|SECONDSECRET
+        gamma@example.com|third-password|THIRDSECRET|http://mail.example.org/inbox
+        delta@example.com|fourth-password|FOURTHSECRET|\t
+        epsilon@example.com
+        fifth-password
+        FIFTHSECRET
+        """)
+
+        try #require(preview.canSubmit)
+        let saved = try store.loadProfiles()
+        #expect(saved.map(\.emailLink) == [
+            link, "https://2fa.live", "http://mail.example.org/inbox", "https://2fa.live", "https://2fa.live",
+        ])
+        let first = try #require(saved.first)
+        #expect(first.resolvedEmailLinkURL?.absoluteString == link)
+        #expect(first.password == "first%password")
+        #expect(first.twoFactorCode == "FIRSTSECRET")
+    }
+
     @Test(arguments: [
         "alpha+one@icloud.com|first-password|FIRST2FASECRET\nbeta-two@icloud.com|second-password",
+        "alpha@example.com|password|SECRET|https://mail.example.com\nbeta@example.com|password|SECRET|https:///",
+        "alpha@example.com|password|SECRET\nbeta@example.com|password|SECRET|https://mail.example.com%2Finbox",
         "alpha+one@icloud.com|first-password|FIRST2FASECRET\n2. beta-two@icloud.com\nsecond-password",
         "alpha+one@icloud.com|first-password|FIRST2FASECRET\n2. beta-two@icloud.com\nsecond-password\nnext@example.com|next-password|NEXTSECRET",
     ])

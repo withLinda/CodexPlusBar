@@ -24,7 +24,7 @@ export type AccountStatus = { credentialID: string; label: string; expiresAtMs: 
   fiveHourRemaining: number | null; fiveHourResetAtMs: number | null; sevenDayRemaining: number | 'not-applicable' | null;
   usageObservedAtMs: number | null; entitlementObservedAtMs: number | null };
 export type SelectorStatus = {
-  mode: Mode; blockedReason: string | null; usesFiveHourPriority: boolean;
+  mode: Mode; blockedReason: string | null; prioritizesQuotaBeforeExpiry: boolean;
   supportedVersions: { opencode: string; openchamber: string };
   activeCredentialID: string | null; activeLabel: string | null; nextCredentialID: string | null;
   snapshotAgeMs: number | null; exclusions: { credentialID: string; code: string }[];
@@ -45,7 +45,8 @@ export class SelectorCoordinator {
   private holds = new Map<string, string>();
   private operations = new Map<string, { signature: string; result: Promise<unknown>; settled: boolean }>();
   private chains = new Map<string, { attempt: number; failed: Set<string>; locationKey: string; sessionID: string; startedAtMs: number }>();
-  private view: SelectorStatus = { mode: 'paused', blockedReason: 'paused', usesFiveHourPriority: true, supportedVersions,
+  // Older panels treat their own ranking flag as permission to enable Auto.
+  private view: SelectorStatus = { mode: 'paused', blockedReason: 'paused', prioritizesQuotaBeforeExpiry: true, supportedVersions,
     activeCredentialID: null, activeLabel: null, nextCredentialID: null, snapshotAgeMs: null, exclusions: [], holdsCount: 0,
     lastSwitch: null, recentHistory: [], checking: false, accounts: [], snapshotGeneratedAtMs: null, nativeObservedAtMs: null };
   constructor(private readonly dependencies: CoordinatorDependencies) {}

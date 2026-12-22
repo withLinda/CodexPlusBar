@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { startHarness } from './harness.js';
+import { fixtureModelID, startHarness } from './harness.js';
 import { fakeProvider } from './fake-provider.js';
 import { accounts } from './fixtures.js';
 import { SelectorClient } from '../../src/service/client.js';
@@ -12,10 +12,10 @@ beforeAll(async () => { provider = await fakeProvider(); runtime = await startHa
 afterAll(async () => { await runtime?.close(); await provider?.close(); });
 async function active() { return (await runtime.api('/api/credential')).data.find((row: any) => row.integrationID === 'openai' && row.active)?.id; }
 async function session() {
-  const { data: session } = await runtime.api('/api/session', { title: 'Production fixture', model: { providerID: 'openai', id: 'gpt-5.7' }, location: { directory: runtime.locations[0] } });
+  const { data: session } = await runtime.api('/api/session', { title: 'Production fixture', model: { providerID: 'openai', id: fixtureModelID }, location: { directory: runtime.locations[0] } });
   return session.id as string;
 }
-test('paused 5H preview and native Auto selection agree as verified quota changes', async () => {
+test('paused preview and native Auto prefer full quota over earlier expiry as usage changes', async () => {
   const client = new SelectorClient({ directory: join(runtime.root, 'home/.codexplusbar-selector'), port: runtime.coordinatorPort });
   const recheck = () => client.call('recheck', { operationID: crypto.randomUUID() });
   const original = JSON.parse(await readFile(runtime.snapshotPath, 'utf8')) as SelectorExportV1;
@@ -28,21 +28,30 @@ test('paused 5H preview and native Auto selection agree as verified quota change
   };
   try {
     a.entitlement!.expiresAtMs = now + 18.5 * 86_400_000;
-    b.entitlement!.expiresAtMs = a.entitlement!.expiresAtMs + 11_000;
+    b.entitlement!.expiresAtMs = now + 2.5 * 86_400_000;
     a.usage!.fiveHour.resetAtMs = now + 4 * 3_600_000;
     b.usage!.fiveHour.resetAtMs = now + 10 * 60_000;
+    a.usage!.fiveHour.remainingPercent = 100;
+    await runtime.api(`/api/credential/${accounts.B.id}/activate`, {});
     await publish();
-    expect(await recheck()).toMatchObject({ mode: 'paused', usesFiveHourPriority: true,
-      activeCredentialID: accounts.A.id, nextCredentialID: accounts.B.id });
-    expect(await active()).toBe(accounts.A.id);
+    expect(await recheck()).toMatchObject({ mode: 'paused', prioritizesQuotaBeforeExpiry: true,
+      activeCredentialID: accounts.B.id, nextCredentialID: accounts.A.id });
+    expect(await active()).toBe(accounts.B.id);
     await runtime.rpc('mode', { mode: 'auto' });
     expect((await recheck()).accounts[1]?.fiveHourResetAtMs).toBe(now + 10 * 60_000);
+    expect(await active()).toBe(accounts.A.id);
+    a.usage!.fiveHour.remainingPercent = 99;
+    a.usage!.observedAtMs = Date.now();
+    await publish();
+    await recheck();
     expect(await active()).toBe(accounts.B.id);
     a.usage!.sevenDay = { state: 'available', remainingPercent: 100, resetAtMs: now + 604_800_000 };
     a.usage!.observedAtMs = Date.now();
     await publish();
     await recheck();
     expect(await active()).toBe(accounts.A.id);
+    expect(provider.requests).toHaveLength(0);
+    expect(provider.websockets).toHaveLength(0);
   } finally {
     await runtime.rpc('mode', { mode: 'paused' });
     snapshot.accounts = original.accounts;

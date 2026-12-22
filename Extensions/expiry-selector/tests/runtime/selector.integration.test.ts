@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test } from 'vitest';
 import { fakeProvider } from './fake-provider.js';
-import { startHarness } from './harness.js';
+import { fixtureModelID, startHarness } from './harness.js';
 import { accounts, credential } from './fixtures.js';
 
 let provider: Awaited<ReturnType<typeof fakeProvider>>;
@@ -116,7 +116,7 @@ test('tool continuation and retry preserve one effect, one prompt, and the same 
   await runtime.api(`/api/session/${session.id}/prompt`, { text: 'Fixture tool exercise.' });
   await runtime.api(`/api/experimental/session/${session.id}/wait`, {});
   expect(provider.requests.slice(before).map(row => row.accountID)).toEqual([accounts.A.accountID, accounts.A.accountID, accounts.B.accountID]);
-  expect(provider.requests.slice(before).map(row => row.model)).toEqual(['gpt-5.7', 'gpt-5.7', 'gpt-5.7']);
+  expect(provider.requests.slice(before).map(row => row.model)).toEqual([fixtureModelID, fixtureModelID, fixtureModelID]);
   expect(provider.requests.slice(before).map(row => row.toolResults)).toEqual([0, 1, 1]);
   const final = await runtime.rpc('status');
   expect(final.toolEffects - initial.toolEffects, JSON.stringify(final.fixtureTools)).toBe(1);

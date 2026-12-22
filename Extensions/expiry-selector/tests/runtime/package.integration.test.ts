@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
-import { startHarness } from './harness.js';
+import { fixtureModelID, startHarness } from './harness.js';
 import { fakeProvider } from './fake-provider.js';
 import { accounts, credential } from './fixtures.js';
 import type { SelectorExportV1 } from '../../src/shared/contracts.js';
@@ -31,7 +31,7 @@ async function snapshot(change: (value: SelectorExportV1) => void) {
 }
 async function active() { return (await runtime.api('/api/credential')).data.find((row: any) => row.integrationID === 'openai' && row.active)?.id; }
 async function prompt(title: string | undefined = 'Built package fixture', location = runtime.locations[0]) {
-  const { data: s } = await runtime.api('/api/session', { title, model: { providerID: 'openai', id: 'gpt-5.7' }, location: { directory: location } });
+  const { data: s } = await runtime.api('/api/session', { title, model: { providerID: 'openai', id: fixtureModelID }, location: { directory: location } });
   await runtime.api(`/api/session/${s.id}/prompt`, { text: 'Fixture.' });
   return s.id as string;
 }
@@ -69,7 +69,7 @@ test('built quota retry keeps tools and model, persists cooldown across OS proce
   provider.behaviors.push(async () => 'tool', async () => 'quota');
   await wait(await prompt());
   expect(provider.requests.slice(before).map(row => row.accountID)).toEqual([accounts.A.accountID, accounts.A.accountID, accounts.B.accountID]);
-  expect(provider.requests.slice(before).every(row => row.model === 'gpt-5.7')).toBe(true);
+  expect(provider.requests.slice(before).every(row => row.model === fixtureModelID)).toBe(true);
   expect(provider.requests.slice(before).map(row => row.toolResults)).toEqual([0, 1, 1]);
   expect((await runtime.rpc('status')).effects - initial.effects).toBe(1);
   expect((await runtime.rpc('status')).prompts - initial.prompts).toBe(1);

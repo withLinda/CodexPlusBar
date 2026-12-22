@@ -12,21 +12,22 @@ function input(): SelectionInput {
     activeCredentialID: null, cooldowns: {}, failedIdentityKeys: new Set(), nowMs: now };
 }
 
-test('without full weekly quota, earliest verified expiry wins even at 1% against a later 90% account', () => {
+test('with equal resets, fewer days left wins even at 1% against a later 90% account', () => {
   expect(selectAccount(input())).toMatchObject({ action: 'activate', credentialID: 'credential-a' });
 });
 
-test('fewer whole days left beats both full weekly quota and a sooner 5H reset', () => {
+test('when both quota checks and resets tie, expiry breaks the tie at exactly 24 hours', () => {
   const value = input(), earlier = value.snapshot.accounts[0]!, later = value.snapshot.accounts[1]!;
   earlier.entitlement!.expiresAtMs = now + 86_400_000 - 1;
   later.entitlement!.expiresAtMs = now + 86_400_000;
-  later.usage!.sevenDay = { state: 'available', remainingPercent: 100, resetAtMs: now + 604_800_000 };
-  later.usage!.fiveHour.resetAtMs = now + 60_000;
   value.activeCredentialID = 'credential-b';
   expect(selectAccount(value)).toMatchObject({ action: 'activate', credentialID: 'credential-a' });
+  later.entitlement!.expiresAtMs = now + 86_400_000 - 2;
+  value.activeCredentialID = 'credential-a';
+  expect(selectAccount(value)).toMatchObject({ action: 'keep', credentialID: 'credential-a' });
 });
 
-test.each(['partial', 'not-applicable'] as const)('with equal days, full weekly quota beats %s even with a later 5H reset', state => {
+test.each(['partial', 'not-applicable'] as const)('full weekly quota beats %s despite lower 5H quota, later reset and later expiry', state => {
   const value = input(), earlier = value.snapshot.accounts[0]!, later = value.snapshot.accounts[1]!;
   earlier.usage!.sevenDay = state === 'partial'
     ? { state: 'available', remainingPercent: 99, resetAtMs: now + 604_800_000 }
@@ -34,7 +35,6 @@ test.each(['partial', 'not-applicable'] as const)('with equal days, full weekly 
   earlier.usage!.fiveHour.remainingPercent = 100;
   later.usage!.sevenDay = { state: 'available', remainingPercent: 100, resetAtMs: now + 604_800_000 };
   later.usage!.fiveHour.remainingPercent = 1;
-  later.entitlement!.expiresAtMs = now + 86_400_000 + 12 * 3_600_000;
   later.usage!.fiveHour.resetAtMs = now + 4 * 3_600_000;
   value.activeCredentialID = 'credential-a';
   expect(selectAccount(value)).toMatchObject({ action: 'activate', credentialID: 'credential-b' });
@@ -42,10 +42,9 @@ test.each(['partial', 'not-applicable'] as const)('with equal days, full weekly 
   expect(selectAccount(value)).toMatchObject({ action: 'activate', credentialID: 'credential-b' });
 });
 
-test('fresh usage below 100% lets the sooner 5H reset decide again', () => {
+test('weekly usage below 100% lets the sooner 5H reset decide when both 5H quotas are partial', () => {
   const value = input(), later = value.snapshot.accounts[1]!;
   value.activeCredentialID = 'credential-b';
-  later.entitlement!.expiresAtMs = now + 86_400_000 + 10_000;
   later.usage!.fiveHour.resetAtMs = now + 4 * 3_600_000;
   later.usage!.sevenDay = { state: 'available', remainingPercent: 100, resetAtMs: now + 604_800_000 };
   expect(selectAccount(value)).toMatchObject({ action: 'keep', credentialID: 'credential-b' });
@@ -55,7 +54,7 @@ test('fresh usage below 100% lets the sooner 5H reset decide again', () => {
   expect(selectAccount(value)).toMatchObject({ action: 'activate', credentialID: 'credential-a' });
 });
 
-test('fewer days left wins when both weekly quotas are full', () => {
+test('fewer days left wins when weekly quotas are full and 5H preferences and resets tie', () => {
   const value = input();
   for (const row of value.snapshot.accounts.slice(0, 2)) {
     row.usage!.sevenDay = { state: 'available', remainingPercent: 100, resetAtMs: now + 604_800_000 };
@@ -64,9 +63,26 @@ test('fewer days left wins when both weekly quotas are full', () => {
   expect(selectAccount(value)).toMatchObject({ action: 'activate', credentialID: 'credential-a' });
 });
 
-test.each([false, true])('sooner 5H reset wins within the same day count and weekly tier (full weekly: %s)', full => {
+test.each([false, true])('100% 5H beats 99% despite a later reset and expiry (full weekly: %s)', fullWeekly => {
   const value = input(), a = value.snapshot.accounts[0]!, b = value.snapshot.accounts[1]!;
-  a.entitlement!.expiresAtMs = b.entitlement!.expiresAtMs! + 11_000;
+  if (fullWeekly) for (const row of [a, b]) {
+    row.usage!.sevenDay = { state: 'available', remainingPercent: 100, resetAtMs: now + 604_800_000 };
+  }
+  a.usage!.fiveHour = { remainingPercent: 99, resetAtMs: now + 10 * 60_000 };
+  b.usage!.fiveHour = { remainingPercent: 100, resetAtMs: now + 4 * 3_600_000 };
+  value.activeCredentialID = 'credential-a';
+  expect(selectAccount(value)).toMatchObject({ action: 'activate', credentialID: 'credential-b' });
+  value.snapshot.accounts.reverse();
+  expect(selectAccount(value)).toMatchObject({ action: 'activate', credentialID: 'credential-b' });
+
+  a.usage!.fiveHour.remainingPercent = 100;
+  value.activeCredentialID = 'credential-b';
+  expect(selectAccount(value)).toMatchObject({ action: 'activate', credentialID: 'credential-a' });
+});
+
+test.each([false, true])('sooner 5H reset beats earlier expiry between partial 5H quotas (full weekly: %s)', full => {
+  const value = input(), a = value.snapshot.accounts[0]!, b = value.snapshot.accounts[1]!;
+  a.entitlement!.expiresAtMs = b.entitlement!.expiresAtMs! + 86_400_000;
   a.usage!.fiveHour.resetAtMs = now + 10 * 60_000;
   b.usage!.fiveHour.resetAtMs = now + 4 * 3_600_000;
   a.usage!.sevenDay = { state: 'available', remainingPercent: full ? 100 : 73, resetAtMs: now + 604_800_000 };
@@ -78,12 +94,12 @@ test.each([false, true])('sooner 5H reset wins within the same day count and wee
   expect(selectAccount(value)).toMatchObject({ action: 'activate', credentialID: 'credential-a' });
 });
 
-test('5H reset breaks an exact expiry tie even when the weekly window does not apply', () => {
+test('a 1 ms earlier reset beats earlier expiry when both 5H quotas are full', () => {
   const value = input(), a = value.snapshot.accounts[0]!, b = value.snapshot.accounts[1]!;
-  a.entitlement!.expiresAtMs = b.entitlement!.expiresAtMs;
-  a.usage!.fiveHour.resetAtMs = now + 60_000;
-  value.activeCredentialID = 'credential-b';
-  expect(selectAccount(value)).toMatchObject({ action: 'activate', credentialID: 'credential-a' });
+  a.usage!.fiveHour.remainingPercent = b.usage!.fiveHour.remainingPercent = 100;
+  b.usage!.fiveHour.resetAtMs = a.usage!.fiveHour.resetAtMs - 1;
+  value.activeCredentialID = 'credential-a';
+  expect(selectAccount(value)).toMatchObject({ action: 'activate', credentialID: 'credential-b' });
 });
 
 test.each([
@@ -109,7 +125,7 @@ test.each([
     exclusions: expect.arrayContaining([{ credentialID: 'credential-a', code }]) });
 });
 
-test.each([false, true])('a three-way tie keeps the current account, then uses stable identity order (full weekly: %s)', fullWeekly => {
+test.each([false, true])('a four-way tie keeps the current account, then uses stable identity order (full weekly: %s)', fullWeekly => {
   const value = input(); value.snapshot.accounts[1]!.entitlement!.expiresAtMs = value.snapshot.accounts[0]!.entitlement!.expiresAtMs;
   if (fullWeekly) for (const row of value.snapshot.accounts.slice(0, 2)) {
     row.usage!.sevenDay = { state: 'available', remainingPercent: 100, resetAtMs: now + 604_800_000 };

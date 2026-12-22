@@ -10,6 +10,7 @@ import { tokenIdentity } from '../../src/shared/identity.js';
 
 const app = process.env.EXPIRY_TEST_OPENCHAMBER_APP ?? '/Applications/OpenChamber.app';
 const binary = join(app, 'Contents/Resources/opencode-cli/opencode');
+export const fixtureModelID = process.env.EXPIRY_TEST_MODEL ?? 'gpt-6.3-astra';
 const tempParent = '/private/var/folders/43/wvysbd0n0fs9n2724h44s4br0000gn/T/opencode';
 
 async function unusedPort() {
@@ -78,8 +79,8 @@ export async function startHarness(fixtureOrigin: string, sharedCoordinatorPort?
   const configuration = {
     plugins: hostDelivery && !packaged ? [] : [{ package: plugin, options: { fixtureOrigin, coordinatorPort } }],
     providers: { openai: { package: '@opencode/ai/providers/openai', settings: { transport: 'websocket', encoding: 'none' },
-      models: { 'gpt-5.7': { name: 'Fixture', limit: { context: 100_000, output: 1000 } } } } },
-    model: 'openai/gpt-5.7',
+      models: { [fixtureModelID]: { name: 'Fixture', limit: { context: 100_000, output: 1000 } } } } },
+    model: `openai/${fixtureModelID}`,
   };
   await writeFile(join(root, 'opencode.json'), JSON.stringify(configuration), { mode: 0o600 });
   // Enforced by the OS, including native OAuth and model-catalog requests.

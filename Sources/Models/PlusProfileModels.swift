@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import WebKit
 
 enum PlusProfileStoredState: String, Codable, Equatable, Sendable {
@@ -319,6 +320,7 @@ struct BulkProfileImportEntry: Equatable, Sendable {
     let email: String
     let password: String
     let twoFactorCode: String
+    var emailLink: String?
 }
 
 struct BulkProfileImportIssue: Equatable, Sendable {
@@ -402,10 +404,10 @@ enum BulkProfileImporter {
                 }
             }
 
-            guard fields.count == 3 else {
+            guard fields.count == 3 || fields.count == 4 else {
                 issues.append(BulkProfileImportIssue(
                     lineNumber: lineNumber,
-                    message: "Use email|password|2FA or three lines: email, password, 2FA"
+                    message: "Use email|password|2FA[|email link] or three lines: email, password, 2FA"
                 ))
                 continue
             }
@@ -430,16 +432,42 @@ enum BulkProfileImporter {
                 continue
             }
 
+            let emailLink = fields.count == 4 ? PlusProfile.normalizedEmailLink(fields[3]) : nil
+            if let emailLink, !isValidEmailLink(emailLink) {
+                issues.append(BulkProfileImportIssue(lineNumber: lineNumber, message: "Use an HTTP or HTTPS email link"))
+                continue
+            }
+
             entries.append(
                 BulkProfileImportEntry(
                     email: fields[0],
                     password: fields[1],
-                    twoFactorCode: fields[2]
+                    twoFactorCode: fields[2],
+                    emailLink: emailLink
                 )
             )
         }
 
         return BulkProfileImportPreview(entries: entries, issues: issues)
+    }
+
+    private static func isValidEmailLink(_ value: String) -> Bool {
+        guard let parts = URLComponents(string: value, encodingInvalidCharacters: false),
+              let scheme = parts.scheme?.lowercased(), scheme == "http" || scheme == "https",
+              parts.percentEncodedUser == nil, parts.percentEncodedPassword == nil,
+              let host = parts.encodedHost, !host.isEmpty else {
+            return false
+        }
+        if parts.rangeOfPort != nil {
+            guard let port = parts.port, (1...65535).contains(port) else { return false }
+        }
+        if host.hasPrefix("[") && host.hasSuffix("]") {
+            return IPv6Address(String(host.dropFirst().dropLast())) != nil
+        }
+        // Foundation accepts encoded separators in hosts, even when a browser cannot open them.
+        let allowed = CharacterSet.urlHostAllowed.subtracting(CharacterSet(charactersIn: "[]:"))
+        guard let decodedHost = host.removingPercentEncoding else { return false }
+        return decodedHost.rangeOfCharacter(from: allowed.inverted) == nil
     }
 
     private static func startsProfile(_ line: String) -> Bool {

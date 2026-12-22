@@ -79,22 +79,33 @@ test('50 simultaneous triggers coalesce into one verified native activation', as
   expect(h.activations).toEqual(['credential-a']);
   expect(decisions.every(value => value.action === 'activate' || value.action === 'keep')).toBe(true);
 });
-test('with equal days, preview and Auto prefer full weekly quota, then the sooner 5H reset after use', async () => {
+test('preview and Auto prefer full weekly quota, then full 5H, then sooner reset, then fewer days left', async () => {
   const h = await harness(), snapshot = structuredClone(fixture);
-  snapshot.accounts[0]!.entitlement!.expiresAtMs = snapshot.accounts[1]!.entitlement!.expiresAtMs! + 11_000;
-  snapshot.accounts[0]!.usage!.fiveHour.resetAtMs = now + 10 * 60_000;
-  snapshot.accounts[1]!.usage!.sevenDay = { state: 'available', remainingPercent: 100, resetAtMs: now + 604_800_000 };
+  const a = snapshot.accounts[0]!.usage!, b = snapshot.accounts[1]!.usage!;
+  a.fiveHour.remainingPercent = 100;
+  b.sevenDay = { state: 'available', remainingPercent: 100, resetAtMs: now + 604_800_000 };
+  b.fiveHour.resetAtMs = now + 10 * 60_000;
   h.update(snapshot); h.setActive('credential-a');
   expect(await h.coordinator.recheck('weekly-preview')).toMatchObject({ mode: 'paused', nextCredentialID: 'credential-b' });
   expect(h.activations).toEqual([]);
   await h.coordinator.setMode('auto', 'enable');
   expect(await h.coordinator.requestSelection('prompt', '/one')).toMatchObject({ action: 'activate', credentialID: 'credential-b' });
-  snapshot.accounts[1]!.usage!.sevenDay.remainingPercent = 99;
-  snapshot.accounts[1]!.usage!.observedAtMs = now;
+  b.sevenDay.remainingPercent = 99;
+  b.observedAtMs = now - 1000;
   snapshot.sequence++;
   h.update(snapshot);
   expect(await h.coordinator.requestSelection('snapshot', '/one')).toMatchObject({ action: 'activate', credentialID: 'credential-a' });
-  expect(h.activations).toEqual(['credential-b', 'credential-a']);
+  a.fiveHour.remainingPercent = 99;
+  a.observedAtMs = now;
+  snapshot.sequence++;
+  h.update(snapshot);
+  expect(await h.coordinator.requestSelection('snapshot', '/one')).toMatchObject({ action: 'activate', credentialID: 'credential-b' });
+  b.fiveHour.resetAtMs = a.fiveHour.resetAtMs;
+  b.observedAtMs = now;
+  snapshot.sequence++;
+  h.update(snapshot);
+  expect(await h.coordinator.requestSelection('snapshot', '/one')).toMatchObject({ action: 'activate', credentialID: 'credential-a' });
+  expect(h.activations).toEqual(['credential-b', 'credential-a', 'credential-b', 'credential-a']);
 });
 test('the paused 5H choice is rechecked if the reset passes during identity verification', async () => {
   const h = await harness(), snapshot = structuredClone(fixture);
