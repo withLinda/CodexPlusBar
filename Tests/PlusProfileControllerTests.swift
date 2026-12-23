@@ -632,26 +632,111 @@ struct PlusProfileControllerTests {
     }
 
     @Test
-    func refreshAllUsesAtMostThreeConcurrentProfiles() async throws {
-        let tempDirectory = makeTemporaryDirectory()
-        let store = ProfileCatalogStore(
-            fileURL: tempDirectory.appendingPathComponent("profiles.json", isDirectory: false)
-        )
-        let profiles = (0..<6).map { index in
+    func manualRefreshRefillsFiveSlotsWithoutWaitingForSlowProfiles() async throws {
+        let fixture = ControllerSyncFixture()
+        defer { fixture.remove() }
+        let profiles = (0..<54).map { index in
             sampleProfile(label: "account-\(index + 1)@example.com", sortOrder: index)
         }
-        try store.saveProfiles(profiles)
+        try fixture.store.saveProfiles(profiles)
+        let service = ConcurrencyRecordingProfileDataService()
+        let controller = PlusProfileController(catalogStore: fixture.store, dataService: service,
+                                               accountSwitchService: DesktopControllerStub(identity: nil),
+                                               syncDefaults: fixture.defaults, autoStart: false)
+        let refresh = Task { await controller.refreshAll() }
+        await service.waitForStarts(5)
+        #expect(service.started.count == 5)
 
-        let service = ConcurrencyRecordingProfileDataService(delayNanoseconds: 50_000_000)
+        // Keep the first four requests suspended. A failure must free just one slot.
+        service.failLast()
+        await service.waitForStarts(6)
+        #expect(service.started.count == 6)
+        #expect(controller.profiles.filter { $0.state == .failed }.count == 1)
+        #expect(controller.isRefreshing)
+        service.releaseAll()
+        await refresh.value
+
+        #expect(service.maxConcurrent == 5)
+        #expect(service.started.count == 54)
+        #expect(Set(service.started) == Set(profiles.map(\.id)))
+        #expect(controller.profiles.map(\.id) == profiles.map(\.id))
+        #expect(controller.profiles.filter { $0.state == .ready }.count == 53)
+        #expect(controller.profiles.allSatisfy { !$0.isRefreshing })
+        #expect(controller.isRefreshing == false)
+    }
+
+    @Test(arguments: [false, true])
+    func interruptedManualRefreshPreservesQueuedProfiles(cancelBackup: Bool) async throws {
+        let fixture = ControllerSyncFixture()
+        defer { fixture.remove() }
+        try fixture.store.saveProfiles((0..<8).map { sampleProfile(label: "account-\($0)", sortOrder: $0) })
+        let service = ConcurrencyRecordingProfileDataService()
+        let controller = PlusProfileController(catalogStore: fixture.store, dataService: service,
+                                               accountSwitchService: DesktopControllerStub(identity: nil),
+                                               syncDefaults: fixture.defaults, autoStart: false)
+        let queued = Array(controller.profiles.dropFirst(5))
+        let refresh = Task { await controller.refreshAll() }
+        await service.waitForStarts(5)
+        if cancelBackup {
+            let pause = Task { try await controller.pauseForBackup() }
+            let deadline = ContinuousClock.now + .seconds(2)
+            while !controller.isTransferring, ContinuousClock.now < deadline { await Task.yield() }
+            #expect(controller.isTransferring)
+            service.finishLast()
+            // The queue stops while four requests are still running. Cancel the
+            // backup before they finish so the transfer flag is already clear.
+            while controller.profiles.last?.isRefreshing == true, ContinuousClock.now < deadline { await Task.yield() }
+            #expect(controller.profiles.last?.isRefreshing == false)
+            pause.cancel()
+            await #expect(throws: CancellationError.self) { try await pause.value }
+            controller.resumeAfterBackup(reload: false, startTasks: false)
+        } else {
+            refresh.cancel()
+        }
+        service.releaseAll()
+        await refresh.value
+        #expect(service.started.count == 5)
+        #expect(controller.profiles.prefix(5).allSatisfy { $0.state == .ready && !$0.isRefreshing })
+        #expect(Array(controller.profiles.dropFirst(5)) == queued)
+        #expect(controller.isRefreshing == false)
+    }
+
+    @Test
+    func startupAndTimerKeepThreeSlotsAndStopDrainsOnlyStartedProfiles() async throws {
+        let fixture = ControllerSyncFixture()
+        defer { fixture.remove() }
+        try fixture.store.saveProfiles((0..<6).map { sampleProfile(label: "account-\($0)", sortOrder: $0) })
+        let clock = SyncTestClock()
+        let service = ConcurrencyRecordingProfileDataService()
         let controller = PlusProfileController(
-            catalogStore: store,
-            dataService: service,
+            catalogStore: fixture.store, dataService: service, accountSwitchService: DesktopControllerStub(identity: nil),
+            syncService: RecordingSyncService(),
+            syncDefaults: fixture.defaults,
+            autoRefreshSleep: { _ in try await clock.sleep(1) },
             autoStart: false
         )
+        controller.startBackgroundTasks()
+        defer { controller.stopBackgroundTasks() }
+        await clock.waitFor(interval: 1)
+        await service.waitForStarts(3)
+        service.failLast()
+        await service.waitForStarts(4)
+        #expect(service.started.count == 4)
+        service.releaseAll()
+        await service.waitForIdle(controller)
+        #expect(service.started.count == 6)
+        #expect(service.maxConcurrent == 3)
 
-        await controller.refreshAll()
-
-        #expect(await service.maxConcurrent == 3)
+        service.hold = true
+        await clock.advance(interval: 1)
+        await service.waitForStarts(9)
+        controller.stopBackgroundTasks()
+        service.releaseAll()
+        await service.waitForIdle(controller)
+        #expect(service.maxConcurrent == 3)
+        #expect(service.started.count == 9)
+        #expect(controller.isRefreshing == false)
+        #expect(controller.profiles.allSatisfy { !$0.isRefreshing && $0.state == .ready })
     }
 
     @Test
@@ -1551,44 +1636,46 @@ private final class StubPlusProfileDataService: PlusProfileDataServing {
 
 }
 
-private actor ConcurrencyRecorder {
-    private var current = 0
-    private(set) var maxConcurrent = 0
-
-    func begin() {
-        current += 1
-        maxConcurrent = max(maxConcurrent, current)
-    }
-
-    func end() {
-        current = max(0, current - 1)
-    }
-}
-
 @MainActor
 private final class ConcurrencyRecordingProfileDataService: PlusProfileDataServing {
-    private let delayNanoseconds: UInt64
-    private let recorder = ConcurrencyRecorder()
+    var hold = true
+    private var pending: [CheckedContinuation<Void, any Error>] = []
+    private(set) var started: [UUID] = []
+    private(set) var maxConcurrent = 0
 
-    init(delayNanoseconds: UInt64) {
-        self.delayNanoseconds = delayNanoseconds
+    func waitForStarts(_ count: Int) async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while started.count < count, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(started.count >= count)
     }
 
-    var maxConcurrent: Int {
-        get async {
-            await recorder.maxConcurrent
-        }
+    func waitForIdle(_ controller: PlusProfileController) async {
+        let deadline = ContinuousClock.now + .seconds(2)
+        while controller.isRefreshing, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(controller.isRefreshing == false)
+    }
+
+    func failLast() {
+        pending.popLast()?.resume(throwing: ChatGPTAPIError.httpStatus(503))
+    }
+
+    func finishLast() {
+        pending.popLast()?.resume()
+    }
+
+    func releaseAll() {
+        hold = false
+        for request in pending { request.resume() }
+        pending.removeAll()
     }
 
     func refreshProfile(_ profile: PlusProfile) async throws -> PlusProfileRefreshResult {
-        await recorder.begin()
-        defer {
-            Task {
-                await recorder.end()
-            }
+        started.append(profile.id)
+        if hold {
+            maxConcurrent = max(maxConcurrent, pending.count + 1)
+            try await withCheckedThrowingContinuation { pending.append($0) }
         }
-
-        try await Task.sleep(nanoseconds: delayNanoseconds)
+        try Task.checkCancellation()
         return PlusProfileRefreshResult(
             usage: makeUsage(
                 accountID: "acct_\(profile.sortOrder)",

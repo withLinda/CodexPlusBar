@@ -29,7 +29,7 @@ If the test runtime reports `provider.no-route`, set `EXPIRY_TEST_MODEL` to an O
 
 The built `dist/` folder is the extension. Do not install the source directory or `.runtime/` probes. Packaging verification must pass before installation.
 
-CodexPlusBar 1.7.20 includes [Account Priority 0.6.0](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.20/expiry-selector.zip). Ranking quota and reset time before expiry requires **0.6.0 or later**. Pause Auto before updating. Extract the ZIP, install the `expiry-selector/` folder in OpenChamber, and reload the extension. Check the version in `expiry-selector/package.json`. `SHA256SUMS` in the same release covers both the ZIP and DMG.
+CodexPlusBar 1.7.21 includes [Account Priority 0.6.0](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.21/expiry-selector.zip). Ranking quota and reset time before expiry requires **0.6.0 or later**. Pause Auto before updating. Extract the ZIP, install the `expiry-selector/` folder in OpenChamber, and reload the extension. Check the version in `expiry-selector/package.json`. `SHA256SUMS` in the same release covers both the ZIP and DMG.
 
 `make cloud-dmg` rebuilds and verifies this extension and prepares all three release assets. To prepare assets from an already notarized DMG, run `make release-assets RELEASE_DMG=/path/to/CodexPlusBar.dmg RELEASE_ASSETS=/path/to/new/github`. This installs the locked dependencies and builds from the current source checkout. See the [release runbook](../../docs/releases/cloudkit-dmg-runbook.md#github-release-assets).
 

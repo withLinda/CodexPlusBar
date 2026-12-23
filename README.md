@@ -16,18 +16,21 @@ The screenshots show sample accounts in CodexPlusBar 1.6.1 and Account Priority 
 
 ### Install from the DMG
 
-1. [Download the signed and notarized CodexPlusBar 1.7.20 DMG (build 43)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.20/CodexPlusBar.dmg). The same download works on Apple silicon and Intel Macs.
+1. [Download the signed and notarized CodexPlusBar 1.7.21 DMG (build 44)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.21/CodexPlusBar.dmg). The same download works on Apple silicon and Intel Macs.
 2. If CodexPlusBar is open, quit the app. To quit without the menu bar icon, press **⌘Q** in the CodexPlusBar window. You can open this window from **Applications**.
-3. Open the DMG.
+3. Open `CodexPlusBar.dmg` in Finder.
 4. Drag **CodexPlusBar.app** onto the **Applications** shortcut. If Finder asks you to replace an existing copy, select **Replace**.
 5. Eject the DMG.
 6. Open **CodexPlusBar** from **Applications**. If macOS asks for confirmation, let it open the app. The CodexPlusBar icon appears in the menu bar.
+7. To check the update, select **CodexPlusBar.app** in **Applications** and press **⌘I**. The version should be **1.7.21**.
+
+In Profile Manager, **Refresh all** now checks up to five profiles at once. Startup and automatic refresh still check up to three. See [how Refresh all works in 1.7.21](docs/changes/1.7.21-refresh-all.md).
 
 The update keeps your profiles and saved sign-ins. If you update from a version before 1.6.2, the app keeps your old Claude records. These records stay hidden and inactive.
 
 The DMG contains the Mac app. To switch accounts automatically in OpenChamber, [install or update Account Priority](#install-or-update-the-extension-zip) separately.
 
-**Optional: Check the downloads.** The [1.7.20 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.20) includes the DMG, the [Account Priority 0.6.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.20/expiry-selector.zip), and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.20/SHA256SUMS).
+**Optional: Check the downloads.** The [1.7.21 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.21) includes the DMG, the [Account Priority 0.6.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.21/expiry-selector.zip), and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.21/SHA256SUMS).
 
 1. Put all three files in the same folder.
 2. In Terminal, run this command from that folder:
@@ -201,7 +204,7 @@ The panel shows the time until the next 5H reset. Hover over the countdown for t
 1. [Install CodexPlusBar from the DMG](#install-from-the-dmg).
 2. With CodexPlusBar open, refresh your accounts.
 3. If Account Priority is already installed, select **Pause Auto**. Wait for confirmation.
-4. [Download expiry-selector.zip](https://github.com/withLinda/CodexPlusBar/releases/latest/download/expiry-selector.zip). The [1.7.20 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.20) includes Account Priority **0.6.0**, which ranks quota and reset time before expiry.
+4. [Download expiry-selector.zip](https://github.com/withLinda/CodexPlusBar/releases/latest/download/expiry-selector.zip). The [1.7.21 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.21) includes Account Priority **0.6.0**, which ranks quota and reset time before expiry.
 5. In Finder, double-click the ZIP to extract the **expiry-selector** folder.
 6. In OpenChamber, open **Settings → Extensions**.
 7. To install or replace the extension, select the extracted folder. Do not select the ZIP.

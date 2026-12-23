@@ -300,7 +300,9 @@ actor RepairCompletions {
         data.holdFirstRefreshOnly = true
         let identity = try CodexSignIn(data: CodexSignInFixture.data()).identity
         let controller = PlusProfileController(catalogStore: f.store, dataService: data,
-            repairService: RepairControllerService(identity: identity), syncDefaults: f.defaults, autoStart: false)
+            accountSwitchService: DesktopControllerStub(identity: nil),
+            repairService: RepairControllerService(identity: identity), syncDefaults: f.defaults,
+            maxConcurrentProfileRefreshes: 1, autoStart: false)
         let refresh = Task { await controller.refreshAll() }
         await barrier.started()
         data.refreshBarrier = nil

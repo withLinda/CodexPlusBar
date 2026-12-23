@@ -284,7 +284,7 @@ final class PlusProfileController {
         onCatalogCommit: (@MainActor (CloudCatalogCommit) -> Void)? = nil,
         syncDefaults: UserDefaults = .standard,
         autoRefreshInterval: TimeInterval = 300,
-        maxConcurrentProfileRefreshes: Int = 3,
+        maxConcurrentProfileRefreshes: Int = 5,
         autoRefreshSleep: @escaping @Sendable (UInt64) async throws -> Void = {
             try await Task.sleep(for: .nanoseconds(Int64(clamping: $0)))
         },
@@ -320,14 +320,14 @@ final class PlusProfileController {
         }
 
         bootstrapTask = Task { [weak self] in
-            await self?.refreshAll()
+            await self?.refreshAll(trigger: .automatic)
         }
         autoRefreshTask = Task { [weak self] in
             while !Task.isCancelled {
                 guard let sleep = self?.autoRefreshSleep, let interval = self?.autoRefreshIntervalNanoseconds else { return }
                 do { try await sleep(interval) } catch { return }
                 guard !Task.isCancelled else { return }
-                await self?.refreshAll()
+                await self?.refreshAll(trigger: .automatic)
             }
         }
         syncScheduler.start()
@@ -595,7 +595,9 @@ final class PlusProfileController {
         persistProfiles()
     }
 
-    func refreshAll() async {
+    enum RefreshTrigger { case manual, automatic }
+
+    func refreshAll(trigger: RefreshTrigger = .manual) async {
         guard !Task.isCancelled, !isLocalOperationBlocked, !isImportingCloudSession, appSignInRepairProgress == nil else { return }
         guard isRefreshing == false else { return }
         guard profiles.isEmpty == false else {
@@ -608,34 +610,35 @@ final class PlusProfileController {
         statusMessage = nil
         updateDashboardStatus()
 
-        for profile in profiles {
-            setRefreshingState(for: profile.id, isRefreshing: true)
-        }
-
+        // Keep queued rows' previous state and message until their request starts.
         let profileIDs = profiles.map(\.id)
-        for batch in profileIDs.chunked(into: maxConcurrentProfileRefreshes) {
-            guard !Task.isCancelled else { break }
-            let tasks = batch.map { profileID in
-                Task { @MainActor [weak self] in
-                    await self?.refreshProfile(id: profileID, isBackgroundBatch: true)
+        profiles = profiles.map { $0.updating(isRefreshing: true) }
+        let limit = trigger == .automatic ? min(3, maxConcurrentProfileRefreshes) : maxConcurrentProfileRefreshes
+        await withTaskGroup(of: Void.self) { group in
+            for (index, profileID) in profileIDs.enumerated() {
+                if index >= limit { await group.next() }
+                guard !Task.isCancelled, !isLocalOperationBlocked else {
+                    // A backup may be cancelled while active requests finish.
+                    // Clear only the rows we won't start, while we know which they are.
+                    let queued = Set(profileIDs[index...])
+                    profiles = profiles.map { queued.contains($0.id) ? $0.updating(isRefreshing: false) : $0 }
+                    break
                 }
-            }
 
-            for task in tasks {
-                await task.value
+                // Cancellation stops new work. Let each admitted refresh finish its
+                // writes without turning a cancelled network request into a failure.
+                let refresh = Task { await self.refreshProfile(id: profileID, isPartOfRefreshAll: true) }
+                group.addTask { await refresh.value }
             }
         }
 
-        if Task.isCancelled {
-            for id in profileIDs { setRefreshingState(for: id, isRefreshing: false) }
-        }
         isRefreshing = false
         statusMessage = makeGlobalStatusMessage()
         updateDashboardStatus()
     }
 
     func refreshProfile(id profileID: UUID) async {
-        await refreshProfile(id: profileID, isBackgroundBatch: false)
+        await refreshProfile(id: profileID, isPartOfRefreshAll: false)
     }
 
     func switchAndOpen(profileID: UUID) async {
@@ -1157,7 +1160,7 @@ final class PlusProfileController {
         defer { activeDataOperations -= 1 }
         guard let index = indexOfProfile(profileID) else { return }
         let snapshot = profiles[index]
-        setRefreshingState(for: profileID, isRefreshing: true)
+        markRefreshStarted(for: profileID)
 
         do {
             try await dataService.syncChromeSession(for: snapshot.profile)
@@ -1192,15 +1195,20 @@ final class PlusProfileController {
         updateDashboardStatus()
     }
 
-    private func refreshProfile(id profileID: UUID, isBackgroundBatch: Bool) async {
-        // Repair waits for refreshAll to finish. Let that already-scheduled batch
-        // drain, including rows marked as loading before repair was requested.
-        guard !isLocalOperationBlocked, !isImportingCloudSession, appSignInRepairProgress == nil || isBackgroundBatch else { return }
+    private func refreshProfile(id profileID: UUID, isPartOfRefreshAll: Bool) async {
+        // Repair waits for Refresh all to finish, including its queued profiles.
+        guard !isLocalOperationBlocked, !isImportingCloudSession, appSignInRepairProgress == nil || isPartOfRefreshAll else {
+            // The transfer can start between scheduling a row and running its task.
+            if isPartOfRefreshAll, let index = indexOfProfile(profileID) {
+                profiles[index] = profiles[index].updating(isRefreshing: false)
+            }
+            return
+        }
         activeDataOperations += 1
         defer { activeDataOperations -= 1 }
         guard let index = indexOfProfile(profileID) else { return }
         let snapshot = profiles[index]
-        setRefreshingState(for: profileID, isRefreshing: true)
+        markRefreshStarted(for: profileID)
 
         do {
             let ticket = await selectorPublisher?.beginRefresh(profileID: profileID)
@@ -1230,7 +1238,7 @@ final class PlusProfileController {
             applyFailure(mappedError, to: profileID, preserveUsage: preserveUsage)
         }
 
-        if isBackgroundBatch == false {
+        if !isPartOfRefreshAll {
             statusMessage = makeGlobalStatusMessage()
             updateDashboardStatus()
         }
@@ -1339,14 +1347,13 @@ final class PlusProfileController {
         }
     }
 
-    private func setRefreshingState(for profileID: UUID, isRefreshing: Bool) {
+    private func markRefreshStarted(for profileID: UUID) {
         guard let index = indexOfProfile(profileID) else { return }
         let snapshot = profiles[index]
-        let targetState = snapshot.usage == nil && isRefreshing ? PlusProfileState.loading : snapshot.state
         profiles[index] = snapshot.updating(
-            state: targetState,
-            statusMessage: isRefreshing ? .some(nil) : nil,
-            isRefreshing: isRefreshing
+            state: snapshot.usage == nil ? .loading : snapshot.state,
+            statusMessage: .some(nil),
+            isRefreshing: true
         )
     }
 
