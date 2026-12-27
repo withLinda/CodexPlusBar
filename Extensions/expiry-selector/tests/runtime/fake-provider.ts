@@ -33,7 +33,7 @@ function toolEvents(id: string) {
 export async function fakeProvider() {
   const requests: { accountID: string; header: string | undefined; sessionID: string | undefined; model: string; toolResults: number; kind: string | undefined }[] = [];
   const websockets: { accountID: string; header: string | undefined; frames: { previous: boolean; inputs: number }[] }[] = [];
-  const behaviors: (() => Promise<'quota' | 'ok' | 'tool'>)[] = [];
+  const behaviors: (() => Promise<'quota' | 'ok' | 'tool' | { minutes: 300 | 10080; resetSeconds: number }>)[] = [];
   const refresh = { calls: 0, gate: null as ReturnType<typeof Promise.withResolvers<void>> | null };
   const server = createServer(async (request, response) => {
     if (request.url === '/refresh') { refresh.calls++; await refresh.gate?.promise; response.writeHead(200).end('{}'); return; }
@@ -49,6 +49,13 @@ export async function fakeProvider() {
         kind: request.headers['x-fixture-kind'] as string | undefined,
         model: body.model, toolResults: body.input?.filter((item: any) => item.type === 'function_call_output').length ?? 0 });
       const behavior = await behaviors.shift()?.();
+      if (typeof behavior === 'object') {
+        const error = { type: 'usage_limit_reached', message: 'The usage limit has been reached', plan_type: 'plus',
+          limit_window_minutes: behavior.minutes, resets_at: behavior.resetSeconds,
+          resets_in_seconds: behavior.resetSeconds - Math.floor(Date.now() / 1000) };
+        response.writeHead(429, { 'content-type': 'application/json' }).end(JSON.stringify({ error }));
+        return;
+      }
       if (behavior === 'quota') {
         response.writeHead(429, { 'content-type': 'application/json' }).end(JSON.stringify({ error: { type: 'insufficient_quota', code: 'insufficient_quota', message: 'Fixture exhausted' } }));
         return;

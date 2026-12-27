@@ -8,6 +8,7 @@ import { initialState } from '../src/plugin/state-store.js';
 import { credential, accounts } from './runtime/fixtures.js';
 import { tokenIdentity } from '../src/shared/identity.js';
 import type { SelectorExportV1 } from '../src/shared/contracts.js';
+import { classifyLimitFailure } from '../src/policy/limit-failure.js';
 
 function nativeFixture() {
   let active = accounts.B.id as string, provider: string | null = 'openai';
@@ -39,6 +40,33 @@ test('native validation returns only identity and rejects unsupported method/sta
     h.values[accounts.A.id] = value;
     await expect(adapter.validateIdentity(accounts.A.id)).rejects.toThrow();
   }
+});
+
+test.each([
+  { code: 'billing_hard_limit_reached' }, { resets_in_seconds: false }, { reset_at: null },
+  { retry_after: 'x'.repeat(129) }, { budget_limit: true },
+])('a conflicting provider field cannot be sanitized into early recovery: %j', async extra => {
+  const h = nativeFixture(), observer = new RequestObserver(), now = 1_800_000_000_000;
+  const adapter = new NativeAdapter(h.ctx);
+  const coordinator = new SelectorCoordinator({ now: () => now, owns: () => true, readSnapshot: async () => {
+    throw new Error('no I/O in this boundary test');
+  }, loadState: async () => initialState(), saveState: async () => {} });
+  let result: ReturnType<typeof classifyLimitFailure> | undefined;
+  coordinator.handleRetry = async input => {
+    result = classifyLimitFailure({ ...input, nowMs: now });
+    return null;
+  };
+  const dispose = await registerSelectionHooks(h.ctx, adapter, coordinator, observer);
+  try {
+    const scope = { locationKey: '/fixture', sessionID: 'session', modelID: 'fixture', providerID: 'openai', agent: 'build', kind: 'primary' as const };
+    const generation = observer.beginPrimary(scope);
+    observer.observeTransport({ ...scope, generation, transport: 'http', identity: tokenIdentity(`Bearer ${credential('A').access}`), observedAtMs: now });
+    const body = JSON.stringify({ error: { type: 'usage_limit_reached', limit_window_minutes: 300, resets_at: now / 1000 + 3600, ...extra } });
+    await h.hooks.get('retry')!({ sessionID: 'session', agent: 'build', model: { providerID: 'openai', id: 'fixture' }, attempt: 2,
+      error: { type: 'provider.quota', status: 429, response: { body } }, decision: { retry: false } });
+    expect(result).toMatchObject({ reason: 'quota', source: 'provider', resetAtMs: now + 3_600_000 });
+    expect(result).not.toHaveProperty('scope');
+  } finally { await dispose(); }
 });
 
 test('native plugin list requires its location envelope; malformed absence never enables auto', async () => {

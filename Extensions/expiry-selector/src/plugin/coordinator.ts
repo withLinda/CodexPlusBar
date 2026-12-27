@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { selectAccount, type SelectionInput } from '../policy/eligibility.js';
-import { classifyLimitFailure, type LimitFailureInput } from '../policy/limit-failure.js';
+import { addCooldown, classifyLimitFailure, modelKey, type LimitFailureInput } from '../policy/limit-failure.js';
+import type { PrimarySuccess } from './request-observer.js';
 import { initialState, type SelectorState } from './state-store.js';
 import { supportedVersions, type CompatibilityIssue } from '../shared/compatibility.js';
-import type { Mode, NativeConnection, SelectionDecision, SnapshotReadResult, Trigger } from '../shared/contracts.js';
+import type { Cooldown, Mode, NativeConnection, SelectionDecision, SnapshotReadResult, Trigger } from '../shared/contracts.js';
 
 export interface NativeAccess {
   locationKey: string;
@@ -20,6 +21,8 @@ export type CoordinatorDependencies = {
   loadState: () => Promise<SelectorState>; saveState: (state: SelectorState) => Promise<void>;
 };
 export type AttributedRetry = Omit<LimitFailureInput, 'nowMs' | 'usage'> & { locationKey: string; sessionID: string; modelID: string; attempt: number };
+type VerifiedDecision = Extract<SelectionDecision, { action: 'blocked' }> |
+  (Exclude<SelectionDecision, { action: 'blocked' }> & { identityKey: string });
 export type AccountStatus = { credentialID: string; label: string; expiresAtMs: number | null;
   fiveHourRemaining: number | null; fiveHourResetAtMs: number | null; sevenDayRemaining: number | 'not-applicable' | null;
   usageObservedAtMs: number | null; entitlementObservedAtMs: number | null };
@@ -39,6 +42,7 @@ export class SelectorCoordinator {
   private initialized = false;
   private generation = 0;
   private tail: Promise<unknown> = Promise.resolve();
+  private pendingDenials = new Map<string, Cooldown>();
   private coalesced: Promise<SelectionDecision> | undefined;
   private managed = new Set<string>();
   private unsupported = new Set<string>();
@@ -103,7 +107,7 @@ export class SelectorCoordinator {
     this.tail = result.catch(() => {});
     return result;
   }
-  private blocked(code: string): SelectionDecision {
+  private blocked(code: string): Extract<SelectionDecision, { action: 'blocked' }> {
     this.view.blockedReason = code;
     return { action: 'blocked', code, exclusions: this.view.exclusions };
   }
@@ -147,13 +151,16 @@ export class SelectorCoordinator {
     return operation;
   }
 
-  private async select(locationKey: string | undefined, failed: Set<string>, generation = this.generation): Promise<SelectionDecision> {
+  private async select(locationKey: string | undefined, failed: Set<string>, generation = this.generation): Promise<VerifiedDecision> {
     const adapter = this.adapter(locationKey);
     const observationOnly = this.state.desiredMode === 'paused';
     const rejected = new Set<string>();
     const eligibleConnections = (connections: NativeConnection[]) => connections.map(row => rejected.has(row.id) ? { ...row, method: 'unavailable' } : row);
     const choose = (input: SelectionInput): SelectionDecision => {
-      const decision = selectAccount(input);
+      // A retry hook can run while we await native identity validation. Its
+      // write is queued behind this selection, but the denial applies now.
+      const decision = selectAccount(this.pendingDenials.size ?
+        { ...input, failedIdentityKeys: new Set([...failed, ...this.pendingDenials.keys()]) } : input);
       // A late quota failure must not displace another session's healthy replacement.
       if (failed.size && decision.action !== 'blocked' && input.activeCredentialID &&
           input.snapshot.accounts.some(row => row.credentialID === input.activeCredentialID) &&
@@ -221,7 +228,10 @@ export class SelectorCoordinator {
         const finalDecision = choose({ snapshot: fresh.snapshot, connections: eligibleConnections(inventory), activeCredentialID: active,
           cooldowns: this.state.cooldowns, failedIdentityKeys: failed, nowMs: this.dependencies.now() });
         if (finalDecision.action === 'blocked' || finalDecision.credentialID !== target.credentialID) continue;
-        if (active === target.credentialID) { this.view.blockedReason = null; return { action: 'keep', credentialID: active, exclusions: this.view.exclusions }; }
+        if (active === target.credentialID) {
+          this.view.blockedReason = null;
+          return { action: 'keep', credentialID: active, identityKey: target.identityKey, exclusions: this.view.exclusions };
+        }
         await adapter!.activate(target.credentialID);
         // Once dispatched, always await readback before the next queued operation.
         const readback = await adapter!.activeID();
@@ -241,19 +251,63 @@ export class SelectorCoordinator {
     finally { this.view.checking = false; }
   }
 
-  handleRetry(input: AttributedRetry): Promise<{ retry: true; delay: 0 } | null> {
+  recordSuccess(input: PrimarySuccess): Promise<void> {
     const generation = this.generation;
     return this.queue(async () => {
+      const { identityKey, credentialID, startedAtMs, completedAtMs } = input;
+      const records = this.state.cooldowns[identityKey];
+      if (!records || !Number.isSafeInteger(startedAtMs) || !Number.isSafeInteger(completedAtMs) ||
+          completedAtMs < startedAtMs || completedAtMs > this.dependencies.now()) return;
+      const model = modelKey(input.modelID);
+      const matches = records.filter(limit => limit.scope?.modelKey === model && limit.scope.confirmAfterMs === undefined &&
+        startedAtMs > limit.failedAtMs && completedAtMs < limit.resetAtMs);
+      if (!matches.length) return;
+      const adapter = this.adapter(input.locationKey);
+      if (generation !== this.generation || this.baseGuard(adapter, false)) return;
+      const snapshot = await this.refreshSnapshot();
+      if (generation !== this.generation || this.baseGuard(adapter, false) || !snapshot.ok) return;
+      const row = snapshot.snapshot.accounts.find(row => row.identityKey === identityKey && row.credentialID === credentialID);
+      if (!row) return;
+      // The current reading can be slightly ahead of our clock. A heartbeat
+      // with that same reading must never serve as post-success confirmation.
+      const confirmAfterMs = Math.max(completedAtMs, row.usage?.observedAtMs ?? 0);
+      const updated = records.map(limit => matches.includes(limit) && limit.scope && confirmAfterMs < limit.resetAtMs ?
+        { ...limit, scope: { ...limit.scope, confirmAfterMs } } : limit);
+      await this.persist({ ...this.state, cooldowns: { ...this.state.cooldowns, [identityKey]: updated } });
+    }).catch(() => { /* Never interrupt a completed request. A failed save already paused Auto. */ });
+  }
+
+  handleRetry(input: AttributedRetry): Promise<{ retry: true; delay: 0 } | null> {
+    if (input.attempt < 2 || input.attempt > 10 || !Number.isInteger(input.attempt)) return Promise.resolve(null);
+    const generation = this.generation, failedAtMs = this.dependencies.now();
+    const adapter = this.adapter(input.locationKey), wasAuto = this.state.desiredMode === 'auto';
+    const denial = classifyLimitFailure({ ...input, nowMs: failedAtMs });
+    if (!denial) return Promise.resolve(null);
+    // Check the reporting location while its hooks are still attached. A reload
+    // may detach it before the shared owner finishes saving this denial.
+    const admission = this.baseGuard(adapter, false);
+    if (admission && admission !== 'maintenance') return Promise.resolve(null);
+    this.pendingDenials.set(input.identityKey, denial);
+    return this.queue(async () => {
+      // This job now owns the queue. A later denial may still be waiting.
+      if (this.pendingDenials.get(input.identityKey) === denial) this.pendingDenials.delete(input.identityKey);
       try {
-        if (input.attempt < 2 || input.attempt > 10 || !Number.isInteger(input.attempt)) return null;
-        const adapter = this.adapter(input.locationKey);
+        // Cancelling a switch cannot erase a denial from an attributed request.
+        // Maintenance forbids switching but must still preserve tracked denials.
+        const tracking = this.state.cooldowns[input.identityKey]?.some(limit => (limit.scope || limit.legacy) && limit.resetAtMs > failedAtMs);
+        if (!wasAuto && !tracking) return null;
+        const canRecord = () => this.dependencies.owns() && !this.state.diagnostic;
+        if (!canRecord()) return null;
+        const snapshot = await this.refreshSnapshot();
+        if (!canRecord() || (!snapshot.ok && !tracking)) return null;
+        const usage = snapshot.ok ? snapshot.snapshot.accounts.find(row => row.identityKey === input.identityKey)?.usage : null;
+        const cooldown = denial.source === 'fallback' && usage ? classifyLimitFailure({ ...input, usage, nowMs: failedAtMs }) ?? denial : denial;
+        const updated = addCooldown(this.state.cooldowns[cooldown.identityKey] ?? [], cooldown);
+        await this.persist({ ...this.state, cooldowns: { ...this.state.cooldowns, [cooldown.identityKey]: updated },
+          recentHistory: [...this.state.recentHistory, { atMs: failedAtMs, code: 'cooldown', credentialID: null }].slice(-100) });
+        if (!wasAuto || !snapshot.ok || generation !== this.generation || this.state.desiredMode !== 'auto') return null;
         const problem = await this.guard(adapter, generation);
         if (problem) { this.blocked(problem); return null; }
-        const snapshot = await this.refreshSnapshot();
-        if (!snapshot.ok || generation !== this.generation) return null;
-        const usage = snapshot.snapshot.accounts.find(row => row.identityKey === input.identityKey)?.usage;
-        const cooldown = classifyLimitFailure({ ...input, usage: usage ?? null, nowMs: this.dependencies.now() });
-        if (!cooldown) return null;
         const key = JSON.stringify([input.locationKey, input.sessionID, input.modelID]);
         let chain = this.chains.get(key);
         if (input.attempt === 2 || !chain) chain = { attempt: input.attempt, failed: new Set(), locationKey: input.locationKey,
@@ -261,16 +315,12 @@ export class SelectorCoordinator {
         chain.attempt = input.attempt; chain.failed.add(input.identityKey);
         this.chains.delete(key); this.chains.set(key, chain);
         while (this.chains.size > 10_000) this.chains.delete(this.chains.keys().next().value!);
-        const previous = this.state.cooldowns[cooldown.identityKey];
-        if (previous && previous.resetAtMs > cooldown.resetAtMs) cooldown.resetAtMs = previous.resetAtMs;
-        await this.persist({ ...this.state, cooldowns: { ...this.state.cooldowns, [cooldown.identityKey]: cooldown },
-          recentHistory: [...this.state.recentHistory, { atMs: this.dependencies.now(), code: 'cooldown', credentialID: null }].slice(-100) });
-        if (generation !== this.generation) return null;
-        const decision = await this.select(input.locationKey, chain.failed);
+        const decision = await this.select(input.locationKey, chain.failed, generation);
         if (decision.action === 'blocked') return null;
         const finalGuard = await this.guard(adapter, generation);
         if (finalGuard) { this.blocked(finalGuard); return null; }
-        return await adapter!.activeID() === decision.credentialID && generation === this.generation ? { retry: true, delay: 0 } : null;
+        if (await adapter!.activeID() !== decision.credentialID || generation !== this.generation) return null;
+        return this.pendingDenials.has(decision.identityKey) ? null : { retry: true, delay: 0 };
       } catch { return null; }
     });
   }

@@ -1,10 +1,10 @@
-import { limits, type Cooldown, type NativeConnection, type SelectionDecision, type SelectorAccount, type SelectorExportV1, type UsageObservation } from '../shared/contracts.js';
+import { limits, periodMs, type Cooldown, type Cooldowns, type NativeConnection, type SelectionDecision, type SelectorAccount, type SelectorExportV1, type UsageObservation } from '../shared/contracts.js';
 import { wholeDaysLeft } from '../shared/expiry.js';
 import { validateSnapshot } from '../shared/snapshot-reader.js';
 
 export type SelectionInput = {
   snapshot: SelectorExportV1; connections: NativeConnection[]; activeCredentialID: string | null;
-  cooldowns: Record<string, Cooldown>; failedIdentityKeys: Set<string>; nowMs: number;
+  cooldowns: Cooldowns; failedIdentityKeys: Set<string>; nowMs: number;
 };
 export const supportedMethods = new Set(['oauth', 'chatgpt-browser', 'chatgpt-headless']);
 
@@ -15,8 +15,27 @@ export function positiveUsage(usage: UsageObservation, now: number): boolean {
     (usage.sevenDay.state === 'not-applicable' || (usage.sevenDay.remainingPercent > 0 && usage.sevenDay.resetAtMs > now));
 }
 export function cooldownCleared(cooldown: Cooldown, usage: UsageObservation | null, now: number): boolean {
-  return cooldown.resetAtMs <= now && usage !== null && usage.identityKey === cooldown.identityKey &&
-    usage.observedAtMs >= Math.max(cooldown.resetAtMs, cooldown.failedAtMs) && positiveUsage(usage, now);
+  if (!usage || usage.identityKey !== cooldown.identityKey || !positiveUsage(usage, now)) return false;
+  const { scope, resetAtMs, failedAtMs } = cooldown;
+  if (resetAtMs <= now) return usage.observedAtMs >= Math.max(resetAtMs, failedAtMs);
+  if (usage.observedAtMs > now || cooldown.reason !== 'quota' || cooldown.source !== 'provider') return false;
+  if (cooldown.legacy) {
+    // v1 could combine a weekly deadline with a later 5H failure. Require
+    // both new periods and evidence of actual use in the new week.
+    const week = usage.sevenDay;
+    if (usage.observedAtMs < failedAtMs + periodMs.fiveHour || week.state !== 'available' ||
+        week.remainingPercent === 100 || week.resetAtMs <= resetAtMs) return false;
+    const fiveStart = usage.fiveHour.resetAtMs - periodMs.fiveHour;
+    const weekStart = week.resetAtMs - periodMs.sevenDay;
+    return Math.min(fiveStart, weekStart) > failedAtMs + limits.futureSkewMs &&
+      Math.max(fiveStart, weekStart) <= usage.observedAtMs;
+  }
+  if (!scope) return false;
+  const period = usage[scope.window];
+  if (!('resetAtMs' in period)) return false;
+  if (scope.confirmAfterMs !== undefined && scope.confirmAfterMs > failedAtMs && usage.observedAtMs > scope.confirmAfterMs) return true;
+  const started = period.resetAtMs - periodMs[scope.window];
+  return period.resetAtMs > resetAtMs && started > failedAtMs + limits.futureSkewMs && started <= usage.observedAtMs;
 }
 
 function exclusion(row: SelectorAccount, input: SelectionInput): string | null {
@@ -38,8 +57,8 @@ function exclusion(row: SelectorAccount, input: SelectionInput): string | null {
   if (usage.fiveHour.remainingPercent <= 0) return 'five-hour-empty';
   if (usage.sevenDay.state === 'available' && usage.sevenDay.remainingPercent <= 0) return 'seven-day-empty';
   if (usage.fiveHour.resetAtMs <= now || (usage.sevenDay.state === 'available' && usage.sevenDay.resetAtMs <= now)) return 'reset-unconfirmed';
-  const cooldown = input.cooldowns[row.identityKey];
-  if (input.failedIdentityKeys.has(row.identityKey) || (cooldown && !cooldownCleared(cooldown, usage, now))) return 'cooldown';
+  if (input.failedIdentityKeys.has(row.identityKey) ||
+      input.cooldowns[row.identityKey]?.some(limit => !cooldownCleared(limit, usage, now))) return 'cooldown';
   return null;
 }
 

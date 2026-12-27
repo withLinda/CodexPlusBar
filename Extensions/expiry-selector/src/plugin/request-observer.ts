@@ -5,6 +5,11 @@ export type RequestScope = { locationKey: string; sessionID: string; providerID:
 export type RetryScope = Omit<RequestScope, 'kind'>;
 export type TransportObservation = RequestScope & { generation: number; transport: 'http' | 'websocket'; identity: Identity | null; observedAtMs: number };
 export type AttemptAttribution = { identity: Identity; generation: number; observedAtMs: number };
+export type PrimarySuccess = { locationKey: string; identityKey: string; modelID: string; credentialID: string;
+  startedAtMs: number; completedAtMs: number };
+type StepEvent = { type: string; created: number; location?: { directory: string };
+  data: { sessionID: string; assistantMessageID: string; model?: { id: string; providerID: string }; agent?: string;
+    credentialID?: string; finish?: string; tokens?: { output: number } } };
 export type HeaderInput = { url: string; headers: Headers; managed: ReadonlySet<string> };
 export type HeaderResult = { headers: Headers; identity: Identity | null; reason: 'unsupported-route' | 'attribution-unknown' | null };
 
@@ -26,6 +31,7 @@ export function cohereAccountHeader(url: string, headers: Headers, managed: Read
 }
 
 type RecordValue = { scope: RequestScope; generation: number; startedAtMs: number; observedAtMs: number;
+  step?: { id: string; created: number; credentialID: string };
   identity: Identity | null; ambiguous: boolean; transports: Set<string>; consumed: boolean };
 const sessionKey = (location: string, session: string) => JSON.stringify([location, session]);
 const sameScope = (a: RetryScope, b: RetryScope) => a.locationKey === b.locationKey && a.sessionID === b.sessionID &&
@@ -72,6 +78,32 @@ export class RequestObserver {
     record.consumed = true;
     if (record.ambiguous || !record.identity) return null;
     return { identity: { ...record.identity }, generation: record.generation, observedAtMs: record.observedAtMs };
+  }
+
+  // A retry can reuse the assistant message ID. Bind the start to the current
+  // primary transport generation, never to the active account at completion.
+  observeStep(locationKey: string, event: StepEvent): PrimarySuccess | null {
+    const { data, created } = event;
+    const record = this.records.get(sessionKey(locationKey, data.sessionID));
+    if (!record || record.consumed || record.ambiguous || !record.identity ||
+        (event.location && event.location.directory !== locationKey) || !Number.isSafeInteger(created) ||
+        created < Math.max(record.startedAtMs, record.observedAtMs)) return null;
+    if (event.type === 'session.step.started') {
+      delete record.step;
+      if (data.model?.providerID === 'openai' && data.model.id === record.scope.modelID && data.agent === record.scope.agent &&
+          typeof data.credentialID === 'string' && data.credentialID && data.assistantMessageID) {
+        record.step = { id: data.assistantMessageID, created, credentialID: data.credentialID };
+      }
+      return null;
+    }
+    const step = record.step;
+    if (!step || data.assistantMessageID !== step.id || created < step.created) return null;
+    delete record.step;
+    if (event.type !== 'session.step.ended' || (data.finish !== 'stop' && data.finish !== 'tool-calls') ||
+        !data.tokens || !Number.isSafeInteger(data.tokens.output) || data.tokens.output <= 0) return null;
+    record.consumed = true;
+    return { locationKey, identityKey: record.identity.identityKey, modelID: record.scope.modelID, credentialID: step.credentialID,
+      startedAtMs: record.startedAtMs, completedAtMs: created };
   }
 
   forgetSession(locationKey: string, sessionID: string, expectedGeneration?: number): void {

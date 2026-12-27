@@ -2,26 +2,66 @@ import { mkdir, chmod, open, rename, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { homedir } from 'node:os';
 import { randomUUID } from 'node:crypto';
-import type { Cooldown, Mode } from '../shared/contracts.js';
+import { limits, periodMs, type Cooldown, type Cooldowns, type Mode } from '../shared/contracts.js';
 
 export type HistoryEntry = { atMs: number; code: string; credentialID: string | null };
 export type SelectorState = {
-  schemaVersion: 1; policyVersion: 1; desiredMode: Mode; cooldowns: Record<string, Cooldown>;
+  schemaVersion: 3; policyVersion: 3; desiredMode: Mode; cooldowns: Cooldowns;
   recentHistory: HistoryEntry[]; maintenanceRecovery: boolean; diagnostic?: 'persistence-unavailable';
 };
-export const initialState = (): SelectorState => ({ schemaVersion: 1, policyVersion: 1, desiredMode: 'paused', cooldowns: {}, recentHistory: [], maintenanceRecovery: false });
+export const initialState = (): SelectorState => ({ schemaVersion: 3, policyVersion: 3, desiredMode: 'paused', cooldowns: {}, recentHistory: [], maintenanceRecovery: false });
 const object = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const exact = (v: Record<string, unknown>, keys: string[]) => Object.keys(v).length === keys.length && keys.every(key => key in v);
 const time = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
+const fields = ['identityKey', 'failedAtMs', 'resetAtMs', 'reason', 'source'];
+// The legacy exception is limited to long waits with a plausible absolute
+// Codex reset (Unix seconds). This filter alone never proves renewal.
+function legacyCandidate(limit: Record<string, unknown>): boolean {
+  if (limit.reason !== 'quota' || limit.source !== 'provider' || !time(limit.failedAtMs) || !time(limit.resetAtMs)) return false;
+  const duration = limit.resetAtMs - limit.failedAtMs;
+  return limit.resetAtMs % 1000 === 0 && duration > periodMs.fiveHour && duration <= periodMs.sevenDay;
+}
+function validLimit(key: string, limit: unknown): limit is Cooldown {
+  if (!object(limit) || limit.identityKey !== key || !time(limit.failedAtMs) || !time(limit.resetAtMs) ||
+      limit.resetAtMs <= limit.failedAtMs || limit.resetAtMs - limit.failedAtMs > 31 * 86_400_000 ||
+      (limit.reason !== 'quota' && limit.reason !== 'long-rate-limit') ||
+      (limit.source !== 'provider' && limit.source !== 'usage' && limit.source !== 'fallback')) return false;
+  if ('legacy' in limit) return limit.legacy === true && exact(limit, [...fields, 'legacy']) && legacyCandidate(limit);
+  if (!('scope' in limit)) return exact(limit, fields);
+  const scope = limit.scope;
+  if (!exact(limit, [...fields, 'scope']) || limit.reason !== 'quota' || limit.source !== 'provider' || !object(scope) ||
+      (scope.window !== 'fiveHour' && scope.window !== 'sevenDay') || limit.resetAtMs - limit.failedAtMs > periodMs[scope.window] ||
+      typeof scope.modelKey !== 'string' || !/^[a-f0-9]{64}$/.test(scope.modelKey)) return false;
+  return exact(scope, ['window', 'modelKey']) ||
+    (exact(scope, ['window', 'modelKey', 'confirmAfterMs']) && time(scope.confirmAfterMs) &&
+     scope.confirmAfterMs > limit.failedAtMs && scope.confirmAfterMs < limit.resetAtMs);
+}
+
+// Only a v1 file proves that a timer came from the old single-deadline store.
+// v2 unscoped timers may be newer budget failures. Never retag those by shape.
+function migrate(value: unknown): unknown {
+  if (!object(value) || !object(value.cooldowns) || value.schemaVersion !== value.policyVersion) return value;
+  if (value.schemaVersion === 2) {
+    if (Object.values(value.cooldowns).some(records => !Array.isArray(records) ||
+        records.some(limit => object(limit) && 'legacy' in limit))) return value;
+    return { ...value, schemaVersion: 3, policyVersion: 3 };
+  }
+  if (value.schemaVersion !== 1) return value;
+  const cooldowns: Cooldowns = Object.create(null);
+  for (const [key, limit] of Object.entries(value.cooldowns)) {
+    if (!object(limit) || !exact(limit, fields) || !validLimit(key, limit)) return value;
+    cooldowns[key] = [legacyCandidate(limit) ? { ...limit, legacy: true } : limit];
+  }
+  return { ...value, schemaVersion: 3, policyVersion: 3, cooldowns };
+}
+
 function valid(v: unknown): v is SelectorState {
   if (!object(v) || !exact(v, ['schemaVersion', 'policyVersion', 'desiredMode', 'cooldowns', 'recentHistory', 'maintenanceRecovery']) ||
-      v.schemaVersion !== 1 || v.policyVersion !== 1 || !['paused', 'auto'].includes(String(v.desiredMode)) || typeof v.maintenanceRecovery !== 'boolean' ||
+      v.schemaVersion !== 3 || v.policyVersion !== 3 || (v.desiredMode !== 'paused' && v.desiredMode !== 'auto') || typeof v.maintenanceRecovery !== 'boolean' ||
       !object(v.cooldowns) || Object.keys(v.cooldowns).length > 4096 || !Array.isArray(v.recentHistory) || v.recentHistory.length > 100) return false;
-  for (const [key, cooldown] of Object.entries(v.cooldowns)) {
-    if (!/^[a-f0-9]{64}$/.test(key) || !object(cooldown) || !exact(cooldown, ['identityKey', 'failedAtMs', 'resetAtMs', 'reason', 'source']) ||
-        cooldown.identityKey !== key || !time(cooldown.failedAtMs) || !time(cooldown.resetAtMs) || cooldown.resetAtMs <= cooldown.failedAtMs ||
-        cooldown.resetAtMs - cooldown.failedAtMs > 31 * 86_400_000 || !['quota', 'long-rate-limit'].includes(String(cooldown.reason)) ||
-        !['provider', 'usage', 'fallback'].includes(String(cooldown.source))) return false;
+  for (const [key, records] of Object.entries(v.cooldowns)) {
+    if (!/^[a-f0-9]{64}$/.test(key) || !Array.isArray(records) || !records.length || records.length > limits.cooldownsPerAccount ||
+        !records.every(limit => validLimit(key, limit))) return false;
   }
   return v.recentHistory.every(entry => object(entry) && exact(entry, ['atMs', 'code', 'credentialID']) && time(entry.atMs) &&
     typeof entry.code === 'string' && /^[a-z][a-z-]{0,63}$/.test(entry.code) &&
@@ -45,7 +85,7 @@ export class StateStore {
         offset += bytesRead;
       }
       if (offset > 1_048_576) throw new Error('Invalid selector state');
-      const state: unknown = JSON.parse(buffer.subarray(0, offset).toString('utf8'));
+      const state = migrate(JSON.parse(buffer.subarray(0, offset).toString('utf8')));
       if (!valid(state)) throw new Error('Invalid selector state');
       return state.maintenanceRecovery ? { ...state, desiredMode: 'paused' } : state;
     } catch (error) {

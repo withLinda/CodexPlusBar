@@ -16,21 +16,21 @@ The screenshots show sample accounts in CodexPlusBar 1.6.1 and Account Priority 
 
 ### Install from the DMG
 
-1. [Download the signed and notarized CodexPlusBar 1.7.21 DMG (build 44)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.21/CodexPlusBar.dmg). The same download works on Apple silicon and Intel Macs.
+1. [Download the signed and notarized CodexPlusBar 1.7.22 DMG (build 45)](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.22/CodexPlusBar.dmg). The same download works on Apple silicon and Intel Macs.
 2. If CodexPlusBar is open, quit the app. To quit without the menu bar icon, press **⌘Q** in the CodexPlusBar window. You can open this window from **Applications**.
 3. Open `CodexPlusBar.dmg` in Finder.
 4. Drag **CodexPlusBar.app** onto the **Applications** shortcut. If Finder asks you to replace an existing copy, select **Replace**.
 5. Eject the DMG.
 6. Open **CodexPlusBar** from **Applications**. If macOS asks for confirmation, let it open the app. The CodexPlusBar icon appears in the menu bar.
-7. To check the update, select **CodexPlusBar.app** in **Applications** and press **⌘I**. The version should be **1.7.21**.
+7. To check the update, select **CodexPlusBar.app** in **Applications** and press **⌘I**. The version should be **1.7.22**.
 
-In Profile Manager, **Refresh all** now checks up to five profiles at once. Startup and automatic refresh still check up to three. See [how Refresh all works in 1.7.21](docs/changes/1.7.21-refresh-all.md).
+In Profile Manager, **Refresh all** checks up to five profiles at once. Startup and automatic refresh still check up to three. See [how Refresh all works in 1.7.21](docs/changes/1.7.21-refresh-all.md).
 
 The update keeps your profiles and saved sign-ins. If you update from a version before 1.6.2, the app keeps your old Claude records. These records stay hidden and inactive.
 
-The DMG contains the Mac app. To switch accounts automatically in OpenChamber, [install or update Account Priority](#install-or-update-the-extension-zip) separately.
+**For the cooldown fix, [install or update Account Priority](#install-or-update-the-extension-zip) separately.** The DMG updates only the Mac app. The extension now tracks five-hour and weekly limits separately. See [how cooldown recovery works in 1.7.22](docs/changes/1.7.22-account-priority-cooldowns.md).
 
-**Optional: Check the downloads.** The [1.7.21 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.21) includes the DMG, the [Account Priority 0.6.0 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.21/expiry-selector.zip), and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.21/SHA256SUMS).
+**Optional: Check the downloads.** The [1.7.22 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.22) includes the DMG, the [Account Priority 0.6.2 ZIP](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.22/expiry-selector.zip), and [SHA256SUMS](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.22/SHA256SUMS).
 
 1. Put all three files in the same folder.
 2. In Terminal, run this command from that folder:
@@ -184,7 +184,7 @@ The percentages show how much quota **remains**. A quota reset does not change t
 
 The optional Account Priority extension selects an OpenAI account for OpenChamber. Keep CodexPlusBar open. The extension needs current, verified account data and available quota. It does not select an account with unknown data, old data, or no remaining quota.
 
-**Account Priority 0.6.0** ranks eligible accounts in this order:
+**Account Priority 0.6.2** ranks eligible accounts in this order:
 
 1. Prefer accounts with exactly 100% weekly (7D) quota left.
 2. If tied, prefer accounts with exactly 100% five-hour (5H) quota left.
@@ -204,17 +204,17 @@ The panel shows the time until the next 5H reset. Hover over the countdown for t
 1. [Install CodexPlusBar from the DMG](#install-from-the-dmg).
 2. With CodexPlusBar open, refresh your accounts.
 3. If Account Priority is already installed, select **Pause Auto**. Wait for confirmation.
-4. [Download expiry-selector.zip](https://github.com/withLinda/CodexPlusBar/releases/latest/download/expiry-selector.zip). The [1.7.21 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.21) includes Account Priority **0.6.0**, which ranks quota and reset time before expiry.
-5. In Finder, double-click the ZIP to extract the **expiry-selector** folder.
+4. [Download expiry-selector.zip](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.22/expiry-selector.zip). The [1.7.22 release](https://github.com/withLinda/CodexPlusBar/releases/tag/v1.7.22) includes Account Priority **0.6.2**. Some older timers can end early when both periods renew. See [which timers qualify](Extensions/expiry-selector/README.md#cooldowns).
+5. For a folder install, double-click the ZIP in Finder to extract the **expiry-selector** folder. If you use OpenChamber’s ZIP upload, keep the ZIP intact.
 6. In OpenChamber, open **Settings → Extensions**.
-7. To install or replace the extension, select the extracted folder. Do not select the ZIP.
-8. Approve the permissions for the plugin and the local service.
+7. To install or replace the extension, select the extracted folder in the folder picker, or upload `expiry-selector.zip` if your version offers ZIP upload.
+8. Review the permissions for the plugin and the local service. An update may ask you to approve them again.
 9. Reload the extension.
 10. If you use the shared service, open **Settings → Extensions → Account Priority**. Select **Add to global config**. If the page shows **In your global OpenCode config**, the plugin is already configured.
-11. Check that the installed extension version is **0.6.0** or later.
+11. Check that the installed extension version is **0.6.2** or later. If you use a shared OpenCode service, finish active requests and pending approvals, then run `/reload` in OpenCode so it loads the updated plugin.
 12. In **Account Priority**, check the accounts and the time remaining before each subscription expires.
 13. Turn off other OpenChamber settings that switch accounts at a quota limit or select a fallback account.
-14. Enable or resume **Auto**.
+14. Enable or resume **Auto** only if you want automatic switching. You can leave it paused to preview **Next eligible**.
 
 The global plugin also applies to OpenCode sessions in Terminal. All OpenChamber sessions use the same selected account. Before you use the native **Use** control or disable the panel, pause **Auto**. If you disable only the panel, the global plugin entry stays in the configuration.
 
@@ -242,7 +242,7 @@ Finish any pending approval requests and forms, then run `/reload` in OpenCode t
 
 **The panel shows “This OpenCode version has not passed compatibility checks.”** [Update Account Priority](#install-or-update-the-extension-zip). A new check does not update the plugin. The extension checks the functions it needs and reports missing account APIs, failed hooks, or a disconnected event subscription. Some API changes require an extension update.
 
-We tested Account Priority 0.6.0 with sample accounts in an isolated OpenCode 2.6.7 service. The checks covered the paused preview, automatic switching, and quota recovery. We also tested the built extension with OpenChamber 2.11.1 host files. See the [compatibility and recovery guide](Extensions/expiry-selector/README.md#supported-boundary).
+We tested Account Priority 0.6.2 with sample accounts in an isolated OpenCode 2.6.7 service. The checks covered the paused preview, automatic switching, overlapping limits and recovery after a restart. We also tested the built extension with OpenChamber 2.12.0 host files. See the [compatibility and recovery guide](Extensions/expiry-selector/README.md#supported-boundary).
 
 ## Take your setup to another Mac
 

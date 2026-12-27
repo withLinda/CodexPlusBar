@@ -4,7 +4,10 @@ import { pathToFileURL } from 'node:url';
 
 const [root, action] = process.argv.slice(2);
 if (!root?.includes('/T/opencode/expiry-runtime-') || process.env.HOME !== path.join(root, 'home')) throw new Error('Isolated host required');
-const source = path.resolve('.runtime/host/node_modules/@openchamber/web/server/lib');
+const web = path.resolve('.runtime/host/node_modules/@openchamber/web');
+// OpenChamber 2.12 moved the bundled server under build/.
+const built = path.join(web, 'build/server/lib');
+const source = await fs.access(path.join(built, 'guests/install.js')).then(() => built, () => path.join(web, 'server/lib'));
 const { version: openchamberVersion } = JSON.parse(await fs.readFile(path.resolve('.runtime/host/package.json'), 'utf8'));
 const load = name => import(pathToFileURL(path.join(source, name)).href);
 const { installGuestFromPath, uninstallGuest } = await load('guests/install.js');

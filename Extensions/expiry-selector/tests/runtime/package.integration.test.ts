@@ -99,7 +99,7 @@ test('stale publisher preserves native requests and recreated credential ID need
   // Deterministically advance the persisted reset while unloaded; retain failure evidence.
   runtime.hostAction('disable'); await reloadLocations(false);
   const path = join(runtime.root, 'home/.codexplusbar-selector/state.json'), state = JSON.parse(await readFile(path, 'utf8'));
-  for (const row of Object.values(state.cooldowns) as any[]) row.resetAtMs = Date.now() - 1;
+  for (const row of Object.values(state.cooldowns).flat() as any[]) row.resetAtMs = Date.now() - 1;
   await writeFile(path, JSON.stringify(state), { mode: 0o600 });
   await snapshot(s => { s.accounts[0]!.usage!.observedAtMs = Date.now(); });
   runtime.hostAction('enable'); await reloadLocations();
@@ -214,7 +214,7 @@ test('built plugin delegates delayed refresh once and Pause drains it without st
   // Recover the already-tested cooldown with fresh positive evidence after its reset.
   runtime.hostAction('disable'); await reloadLocations(false);
   const path = join(runtime.root, 'home/.codexplusbar-selector/state.json'), state = JSON.parse(await readFile(path, 'utf8'));
-  for (const row of Object.values(state.cooldowns) as any[]) row.resetAtMs = Date.now() - 1;
+  for (const row of Object.values(state.cooldowns).flat() as any[]) row.resetAtMs = Date.now() - 1;
   await writeFile(path, JSON.stringify(state), { mode: 0o600 });
   await snapshot(s => { s.accounts[0]!.usage!.observedAtMs = Date.now(); });
   runtime.hostAction('enable'); await reloadLocations();

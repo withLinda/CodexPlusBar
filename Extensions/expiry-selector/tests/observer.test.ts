@@ -95,3 +95,47 @@ test('attribution memory is bounded and session completion does not clear newer 
   observer.forgetLocation(scope.locationKey);
   expect(observer.size).toBe(0);
 });
+
+const start = { type: 'session.step.started', created: 103, data: { sessionID: scope.sessionID, assistantMessageID: 'msg',
+  model: { id: 'model', providerID: 'openai' }, agent: 'build', credentialID: 'credential-a' } };
+const end = { type: 'session.step.ended', created: 105, data: { sessionID: scope.sessionID, assistantMessageID: 'msg',
+  finish: 'tool-calls', tokens: { output: 5 } } };
+function primary() {
+  const observer = new RequestObserver(10, () => 100);
+  const generation = observer.beginPrimary(scope);
+  observer.observeTransport({ ...scope, generation, identity: a, transport: 'http', observedAtMs: 101 });
+  return { observer, generation };
+}
+test('a successful primary step identifies the actual serving attempt once', () => {
+  const { observer } = primary();
+  observer.observeStep(scope.locationKey, start);
+  expect(observer.observeStep(scope.locationKey, end)).toEqual({ locationKey: '/fixture', identityKey: a.identityKey,
+    modelID: 'model', credentialID: 'credential-a', startedAtMs: 100, completedAtMs: 105 });
+  expect(observer.observeStep(scope.locationKey, end)).toBeNull();
+});
+
+test('a runtime that omits the credential ID cannot confirm recovery or lose retry attribution', () => {
+  const { observer } = primary();
+  const { credentialID, ...data } = start.data;
+  observer.observeStep(scope.locationKey, { ...start, data });
+  expect(observer.observeStep(scope.locationKey, end)).toBeNull();
+  expect(observer.takeRetryAttribution(scope)?.identity).toEqual(a);
+});
+
+test.each(['retry', 'failure', 'ambiguous', 'missing', 'old', 'other-model', 'other-location', 'other-message', 'no-output',
+  'cancelled', 'new-request', 'consumed'])('no success attribution on %s', kind => {
+  const { observer, generation } = primary();
+  const opened = structuredClone(start), done = structuredClone(end);
+  if (kind === 'old') opened.created = 99;
+  if (kind === 'other-model') opened.data.model.id = 'wrong';
+  if (kind === 'other-message') done.data.assistantMessageID = 'wrong';
+  if (kind === 'no-output') done.data.tokens.output = 0;
+  if (kind === 'cancelled') done.data.finish = 'cancelled';
+  if (kind !== 'missing') observer.observeStep(scope.locationKey, opened);
+  if (kind === 'ambiguous') observer.observeTransport({ ...scope, generation, identity: b, transport: 'websocket', observedAtMs: 102 });
+  if (kind === 'new-request') observer.beginPrimary(scope);
+  if (kind === 'consumed') observer.takeRetryAttribution(scope);
+  if (kind === 'retry' || kind === 'failure') observer.observeStep(scope.locationKey, {
+    ...done, type: kind === 'retry' ? 'session.retry.scheduled' : 'session.step.failed', created: 104 });
+  expect(observer.observeStep(kind === 'other-location' ? '/wrong' : scope.locationKey, done)).toBeNull();
+});

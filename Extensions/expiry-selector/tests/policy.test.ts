@@ -164,13 +164,134 @@ test.each([
 
 test('cooldown follows identity across credential recreation and needs positive post-reset evidence', () => {
   const value = input(), row = value.snapshot.accounts[0]!;
-  value.cooldowns[row.identityKey] = { identityKey: row.identityKey, failedAtMs: now - 2000, resetAtMs: now - 1000, reason: 'quota', source: 'provider' };
+  value.cooldowns[row.identityKey] = [{ identityKey: row.identityKey, failedAtMs: now - 2000, resetAtMs: now - 1000, reason: 'quota', source: 'provider' }];
   row.credentialID = 'recreated'; value.connections[0]!.id = 'recreated';
   expect(selectAccount(value)).toMatchObject({ credentialID: 'credential-b' });
   row.usage!.observedAtMs = now - 1000;
   expect(selectAccount(value)).toMatchObject({ credentialID: 'recreated' });
   row.usage!.fiveHour.remainingPercent = 0;
   expect(selectAccount(value)).toMatchObject({ credentialID: 'credential-b' });
+});
+
+function renewed() {
+  const value = input(), row = value.snapshot.accounts[0]!, usage = row.usage!;
+  const weekly = { identityKey: row.identityKey, failedAtMs: now - 600_000, resetAtMs: now + 86_400_000,
+    reason: 'quota' as const, source: 'provider' as const, scope: { window: 'sevenDay' as const, modelKey: 'a'.repeat(64) } };
+  usage.sevenDay = { state: 'available', remainingPercent: 99, resetAtMs: now + 604_800_000 - 120_000 };
+  usage.fiveHour = { remainingPercent: 96, resetAtMs: now + 18_000_000 - 120_000 };
+  value.snapshot.accounts = [row];
+  value.cooldowns[row.identityKey] = [weekly];
+  return { value, row, usage, weekly };
+}
+
+test('fresh evidence of a new weekly period retires only that period; retry chains stay blocked', () => {
+  const { value, row, weekly } = renewed();
+  expect(selectAccount(value).action).toBe('activate');
+  value.failedIdentityKeys.add(row.identityKey);
+  expect(selectAccount(value).action).toBe('blocked');
+  value.failedIdentityKeys.clear();
+  const { scope, ...unknown } = weekly;
+  value.cooldowns[row.identityKey] = [weekly, unknown];
+  expect(selectAccount(value).action).toBe('blocked');
+  value.cooldowns[row.identityKey] = [weekly, { ...unknown, reason: 'long-rate-limit' }];
+  expect(selectAccount(value).action).toBe('blocked');
+});
+
+test('new 5H can recover independently, but an unchanged 7D restriction still blocks', () => {
+  const { value, row, weekly, usage } = renewed();
+  const five = { ...weekly, resetAtMs: now + 3600000, scope: { ...weekly.scope, window: 'fiveHour' as const } };
+  usage.sevenDay = { state: 'available', remainingPercent: 75, resetAtMs: now + 86_400_000 };
+  value.cooldowns[row.identityKey] = [five];
+  expect(selectAccount(value).action).toBe('activate');
+  value.cooldowns[row.identityKey] = [weekly, five];
+  expect(selectAccount(value).action).toBe('blocked');
+});
+
+test.each(['same-period', 'missing', 'clock-skew', 'before-start', 'future', 'denied', 'empty', 'stale'])('no early release on %s evidence', kind => {
+  const { value, usage } = renewed();
+  if (usage.sevenDay.state !== 'available') throw new Error('expected weekly period');
+  if (kind === 'same-period') usage.sevenDay.resetAtMs = now + 604_800_000 - 3_600_000;
+  if (kind === 'clock-skew') usage.sevenDay.resetAtMs = now + 604_800_000 - 570_000;
+  if (kind === 'missing') usage.sevenDay = { state: 'not-applicable' };
+  if (kind === 'before-start') usage.observedAtMs = now - 120_001;
+  if (kind === 'future') usage.observedAtMs = now + 1;
+  if (kind === 'denied') usage.allowed = false;
+  if (kind === 'empty') usage.fiveHour.remainingPercent = 0;
+  if (kind === 'stale') usage.observedAtMs = now - 900_001;
+  expect(selectAccount(value).action).toBe('blocked');
+});
+
+function legacyRenewal() {
+  const { value, row, usage, weekly } = renewed();
+  const { scope, ...prior } = weekly;
+  const old = { ...prior, legacy: true as const, failedAtMs: now - 2 * 86_400_000 };
+  value.cooldowns[row.identityKey] = [old];
+  return { value, row, usage, old };
+}
+
+test('a used, renewed week and a renewed 5H restore a long v1 quota timer without deleting it', () => {
+  const { value, row, usage, old } = legacyRenewal();
+  const before = structuredClone(value.cooldowns);
+  expect(selectAccount(value)).toMatchObject({ action: 'activate', credentialID: row.credentialID });
+  usage.fiveHour.remainingPercent = 100; // Another new 5H within the same used week.
+  expect(selectAccount(value).action).toBe('activate');
+  value.failedIdentityKeys.add(row.identityKey);
+  expect(selectAccount(value).action).toBe('blocked');
+  expect(value.cooldowns).toEqual(before);
+  value.failedIdentityKeys.clear();
+  const { legacy, ...unclassified } = old;
+  value.cooldowns[row.identityKey] = [unclassified];
+  expect(selectAccount(value).action).toBe('blocked');
+});
+
+test.each(['old-5h', 'old-week', 'missing-week', 'untouched-week', 'week-skew', '5h-skew', 'future-5h',
+  'future-week', 'future-reading', 'stale', 'denied', 'limit', 'empty', 'empty-week', 'wrong-identity', 'wrong-binding',
+  'expired', 'conflict', 'stale-publisher', 'other-restriction'])('legacy recovery rejects %s', kind => {
+  const { value, usage, row, old } = legacyRenewal();
+  if (usage.sevenDay.state !== 'available') throw new Error('missing week');
+  old.failedAtMs = now - 18_010_000;
+  usage.observedAtMs = now;
+  if (kind === 'old-5h') usage.fiveHour.resetAtMs = now - 1;
+  if (kind === 'old-week') usage.sevenDay.resetAtMs = old.resetAtMs;
+  if (kind === 'untouched-week') usage.sevenDay.remainingPercent = 100;
+  if (kind === 'week-skew') usage.sevenDay.resetAtMs = old.failedAtMs + 604_800_000 + 30_000;
+  if (kind === '5h-skew') usage.fiveHour.resetAtMs = old.failedAtMs + 18_000_000 + 30_000;
+  if (kind === 'future-5h') usage.fiveHour.resetAtMs = usage.observedAtMs + 18_000_001;
+  if (kind === 'future-week') usage.sevenDay.resetAtMs = usage.observedAtMs + 604_800_001;
+  if (kind === 'future-reading') usage.observedAtMs = now + 1;
+  if (kind === 'stale') usage.observedAtMs = now - 900_001;
+  if (kind === 'denied') usage.allowed = false;
+  if (kind === 'limit') usage.limitReached = true;
+  if (kind === 'empty') usage.fiveHour.remainingPercent = 0;
+  if (kind === 'empty-week') usage.sevenDay.remainingPercent = 0;
+  if (kind === 'missing-week') usage.sevenDay = { state: 'not-applicable' };
+  if (kind === 'wrong-identity') usage.identityKey = 'f'.repeat(64);
+  if (kind === 'wrong-binding') row.entitlement!.accountID = 'different';
+  if (kind === 'expired') row.entitlement!.expiresAtMs = now;
+  if (kind === 'conflict') value.snapshot.accounts.push(structuredClone(row));
+  if (kind === 'stale-publisher') value.snapshot.generatedAtMs = now - 90_001;
+  if (kind === 'other-restriction') value.cooldowns[row.identityKey]!.push({ identityKey: row.identityKey,
+    source: 'provider', reason: 'quota', resetAtMs: now + 60_000, failedAtMs: now - 60_000 });
+  expect(selectAccount(value).action).toBe('blocked');
+});
+
+test('a legacy deadline cannot shorten a possible overlapping five-hour denial', () => {
+  const { value, usage, old } = legacyRenewal();
+  old.failedAtMs = now - 18_000_000;
+  usage.observedAtMs = now - 1;
+  expect(selectAccount(value).action).toBe('blocked');
+  usage.observedAtMs = now;
+  expect(selectAccount(value).action).toBe('activate');
+});
+
+test('v1 still needs a new reading at its deadline when the periods did not renew early', () => {
+  const { value, usage, old } = legacyRenewal();
+  usage.sevenDay = { state: 'not-applicable' };
+  old.resetAtMs = now;
+  usage.observedAtMs = now - 1;
+  expect(selectAccount(value).action).toBe('blocked');
+  usage.observedAtMs = now;
+  expect(selectAccount(value).action).toBe('activate');
 });
 
 test('no eligible candidate returns blocked without a mutation target', () => {

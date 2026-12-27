@@ -1,6 +1,6 @@
 # Account Priority for OpenChamber
 
-Account Priority 0.6.0 considers only verified OpenAI accounts with usable five-hour (5H) and, where applicable, weekly (7D) quota. **Next eligible** and **Auto** use the same order:
+Account Priority 0.6.2 considers only verified OpenAI accounts with usable five-hour (5H) and, where applicable, weekly (7D) quota. **Next eligible** and **Auto** use the same order:
 
 1. **100% weekly quota left.** Prefer accounts with exactly 100% of their weekly quota left. Accounts without a weekly limit get no preference here.
 2. **100% 5H quota left.** If the weekly check ties, prefer accounts with exactly 100% of their 5H quota left. Once a refresh shows 99% or less, the account loses this preference.
@@ -10,6 +10,22 @@ Account Priority 0.6.0 considers only verified OpenAI accounts with usable five-
 The panel shows the 5H countdown in minutes. Selection uses the exact reset time. Hover over the countdown to see the date and time. If all four rules tie, the current eligible account stays selected. If it is outside the tie, the plugin uses account identity so the result stays the same if the list order changes.
 
 Expired subscriptions, exhausted quota, and missing, stale or conflicting data cannot qualify an account. After a reset, CodexPlusBar must confirm fresh quota before Auto can select that account again. OpenCode still manages OAuth refresh.
+
+## Cooldowns
+
+Account Priority tracks explicit 5H and weekly limits separately. An account must clear every restriction before Auto can select it. A weekly limit can still block an account after its 5H reset.
+
+An identified usage limit can end early when fresh quota data confirms a new period for that limit. It can also end after the same account completes a new primary request on the same model and CodexPlusBar then confirms usable quota. This requires OpenCode to identify which account served the request. A retry served by another account does not count. Account Priority sends no extra requests to test a cooldown.
+
+**Upgrading from 0.6.0 or earlier:** A long provider quota timer in the original state file can now end early. The saved wait must be longer than five hours, at most seven days, and end on a whole second. A fresh reading at least five hours after the last failure must confirm all of the following:
+
+- Both periods started more than 30 seconds after that failure and no later than the reading.
+- Both have quota left. The weekly reading also shows some use (1–99% left).
+- The new weekly reset is later than the old deadline.
+
+The old format did not record which model failed. This rule uses evidence of account activity. Another model could have used that quota, so a model-specific limit can still reject a request. The selector keeps the timer and checks the evidence again each time. A new denial can block the account even while Auto is paused.
+
+Identified rate limits and budget limits keep their deadlines. So do unclassified timers already saved by 0.6.1, which could include new budget limits. These timers need fresh positive quota at or after the deadline. Opening the preview leaves the file unchanged. The next save upgrades the format. Earlier versions cannot read the new format and will pause Auto.
 
 ## Build and verify
 
@@ -29,7 +45,7 @@ If the test runtime reports `provider.no-route`, set `EXPIRY_TEST_MODEL` to an O
 
 The built `dist/` folder is the extension. Do not install the source directory or `.runtime/` probes. Packaging verification must pass before installation.
 
-CodexPlusBar 1.7.21 includes [Account Priority 0.6.0](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.21/expiry-selector.zip). Ranking quota and reset time before expiry requires **0.6.0 or later**. Pause Auto before updating. Extract the ZIP, install the `expiry-selector/` folder in OpenChamber, and reload the extension. Check the version in `expiry-selector/package.json`. `SHA256SUMS` in the same release covers both the ZIP and DMG.
+CodexPlusBar 1.7.22 includes [Account Priority 0.6.2](https://github.com/withLinda/CodexPlusBar/releases/download/v1.7.22/expiry-selector.zip). Recovery of original long quota timers requires **0.6.2 or later**. Pause Auto before updating. Extract the ZIP, install the `expiry-selector/` folder in OpenChamber, and reload the extension. Check the version in `expiry-selector/package.json`. If you use a shared OpenCode service, finish active requests and pending approvals before running `/reload` in OpenCode. `SHA256SUMS` in the same release covers both the ZIP and DMG.
 
 `make cloud-dmg` rebuilds and verifies this extension and prepares all three release assets. To prepare assets from an already notarized DMG, run `make release-assets RELEASE_DMG=/path/to/CodexPlusBar.dmg RELEASE_ASSETS=/path/to/new/github`. This installs the locked dependencies and builds from the current source checkout. See the [release runbook](../../docs/releases/cloudkit-dmg-runbook.md#github-release-assets).
 

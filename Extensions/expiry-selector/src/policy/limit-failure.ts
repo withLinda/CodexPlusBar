@@ -1,8 +1,9 @@
-import { limits, type Cooldown, type UsageObservation } from '../shared/contracts.js';
+import { createHash } from 'node:crypto';
+import { limits, periodMs, type Cooldown, type UsageObservation } from '../shared/contracts.js';
 
 export type LimitFailureInput = {
   identityKey: string; errorType: string; hints?: unknown; retryAfterMs?: number; proposedDelayMs?: number;
-  usage?: UsageObservation | null; nowMs: number;
+  usage?: UsageObservation | null; nowMs: number; modelID?: string;
 };
 const quotaTypes = new Set(['provider.quota', 'provider.free-limit', 'provider.budget-limit', 'provider.model-budget-limit']);
 const maximumWait = 31 * 86_400_000;
@@ -34,6 +35,25 @@ function hintsReset(hints: unknown, now: number): number | null {
   return null;
 }
 
+export const modelKey = (modelID: string) => createHash('sha256').update(modelID).digest('hex');
+
+// Only an unambiguous Codex usage response identifies a recoverable period.
+// Other quota errors include budgets; an explicit Retry-After is independent.
+function usageScope(input: LimitFailureInput, resetAtMs: number): Cooldown['scope'] {
+  const { hints, modelID, nowMs } = input;
+  if (input.errorType !== 'provider.quota' || !modelID || input.retryAfterMs !== undefined ||
+      !object(hints) || Object.keys(hints).length !== 1 || !object(hints.error)) return;
+  const error = hints.error;
+  const window = error.limit_window_minutes === 300 ? 'fiveHour' : error.limit_window_minutes === 10080 ? 'sevenDay' : null;
+  if (!window || error.type !== 'usage_limit_reached' || typeof error.resets_at !== 'number' ||
+      error.resets_at * 1000 !== resetAtMs || resetAtMs - nowMs > periodMs[window] ||
+      Object.keys(error).some(key => !['type', 'limit_window_minutes', 'resets_at', 'resets_in_seconds'].includes(key))) return;
+  const seconds = error.resets_in_seconds;
+  if (seconds !== undefined && (typeof seconds !== 'number' || !Number.isSafeInteger(seconds) || seconds < 0 ||
+      Math.abs(nowMs + seconds * 1000 - resetAtMs) > limits.futureSkewMs)) return;
+  return { window, modelKey: modelKey(modelID) };
+}
+
 export function classifyLimitFailure(input: LimitFailureInput): Cooldown | null {
   const { nowMs: now, identityKey, errorType } = input;
   if (!/^[a-f0-9]{64}$/.test(identityKey) || !Number.isSafeInteger(now) || now < 0 || !Number.isSafeInteger(now + maximumWait)) return null;
@@ -55,5 +75,21 @@ export function classifyLimitFailure(input: LimitFailureInput): Cooldown | null 
     resetAtMs = resets.length ? Math.max(...resets) : now + 3_600_000;
     source = resets.length ? 'usage' : 'fallback';
   }
-  return { identityKey, failedAtMs: now, resetAtMs, reason: errorType === 'provider.rate-limit' ? 'long-rate-limit' : 'quota', source };
+  const scope = provider !== null ? usageScope(input, resetAtMs) : undefined;
+  return { identityKey, failedAtMs: now, resetAtMs, reason: errorType === 'provider.rate-limit' ? 'long-rate-limit' : 'quota',
+    source, ...(scope ? { scope } : {}) };
+}
+
+export function addCooldown(previous: Cooldown[], next: Cooldown): Cooldown[] {
+  // Preserve whole records. A shorter 5H error cannot overwrite a weekly failure's time or cause.
+  const active = previous.filter(old => old.resetAtMs > next.failedAtMs);
+  // Only unconditional waits may absorb another unconditional wait.
+  const same = (old: Cooldown) => !next.scope ? !old.scope && !old.legacy :
+    old.scope?.window === next.scope.window && old.scope.modelKey === next.scope.modelKey && old.resetAtMs === next.resetAtMs;
+  if (!next.scope && active.some(old => same(old) && old.resetAtMs > next.resetAtMs)) return active;
+  const merged = [...active.filter(old => !same(old)), next];
+  if (merged.length <= limits.cooldownsPerAccount) return merged;
+  // Unexpected model or deadline churn: keep the longest wait without granting early recovery.
+  const { scope, legacy, ...protectedLimit } = merged.reduce((a, b) => a.resetAtMs > b.resetAtMs ? a : b);
+  return [protectedLimit];
 }

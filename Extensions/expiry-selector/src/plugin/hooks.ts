@@ -6,7 +6,8 @@ import { requireHookRegistration } from '../shared/compatibility.js';
 
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 const hintKeys = ['resets_at', 'reset_at', 'resetsAt', 'resetAt', 'retry_after', 'retryAfter', 'resets_in_seconds', 'reset_in_seconds'];
-function resetHints(body: unknown): unknown {
+const usageFields = new Set(['type', 'code', 'message', 'plan_type', 'eligible_promo', 'limit_window_minutes', 'resets_at', 'resets_in_seconds']);
+function resetHints(body: unknown, status?: number): unknown {
   try {
     const value: unknown = typeof body === 'string' && body.length <= 65_536 ? JSON.parse(body) : null;
     if (!object(value)) return undefined;
@@ -14,7 +15,16 @@ function resetHints(body: unknown): unknown {
       const item = v[key];
       return typeof item === 'number' || (typeof item === 'string' && item.length <= 128) ? [[key, item]] : [];
     }));
-    return { ...pick(value), ...(object(value.error) ? { error: pick(value.error) } : {}) };
+    const error = value.error;
+    if (!object(error)) return pick(value);
+    // Decide before filtering: dropping a malformed delay or a conflicting
+    // billing code must never turn an ambiguous response into a usage limit.
+    const usage = status === 429 && Object.keys(value).length === 1 && error.type === 'usage_limit_reached' &&
+      (error.code == null || error.code === error.type) && Object.keys(error).every(key => usageFields.has(key)) &&
+      (!('resets_in_seconds' in error) || Number.isSafeInteger(error.resets_in_seconds));
+    return { ...pick(value), error: { ...pick(error),
+      ...(usage ? { type: 'usage_limit_reached' } : {}),
+      ...(typeof error.limit_window_minutes === 'number' ? { limit_window_minutes: error.limit_window_minutes } : {}) } };
   } catch { return undefined; }
 }
 
@@ -34,7 +44,7 @@ export async function registerSelectionHooks(ctx: Plugin.Context, adapter: Nativ
         const error = event.error;
         const result = await coordinator.handleRetry({ locationKey: adapter.locationKey, sessionID: event.sessionID, modelID: event.model.id,
           attempt: event.attempt, identityKey: attribution.identity.identityKey, errorType: error.type,
-          hints: resetHints('response' in error ? error.response?.body : undefined),
+          hints: resetHints('response' in error ? error.response?.body : undefined, 'status' in error ? error.status : undefined),
           ...('retryAfterMs' in error && typeof error.retryAfterMs === 'number' ? { retryAfterMs: error.retryAfterMs } : {}),
           ...(event.decision.retry ? { proposedDelayMs: event.decision.delay } : {}) });
         if (result) event.decision = result;

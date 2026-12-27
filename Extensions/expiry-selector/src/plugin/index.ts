@@ -28,7 +28,7 @@ export async function installSelector(ctx: Plugin.Context, options: OwnershipOpt
           adapter.blockHooks(reason);
           coordinator.invalidate(reason);
         }
-      }, event => coordinator.handleLifecycle(event)));
+      }, event => coordinator.handleLifecycle(event), evidence => { void coordinator.recordSuccess(evidence); }));
       disposals.push(await registerSelectionHooks(ctx, adapter, coordinator, observer));
       adapter.hooksReady();
     } catch {

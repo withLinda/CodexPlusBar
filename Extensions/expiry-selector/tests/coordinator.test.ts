@@ -131,8 +131,271 @@ test('late A failure while healthy B active persists A exhaustion and retries B 
     identityKey: row.identityKey, errorType: 'provider.quota', proposedDelayMs: 0 });
   expect(result).toEqual({ retry: true, delay: 0 });
   expect(h.activations).toEqual([]);
-  expect(h.saved.at(-1).cooldowns[row.identityKey]).toMatchObject({ failedAtMs: now });
+  expect(h.saved.at(-1).cooldowns[row.identityKey]).toMatchObject([{ failedAtMs: now }]);
 });
+
+test('an overlapping 5H denial keeps its own deadline after a renewed week, including across restart', async () => {
+  const h = await harness(), snapshot = structuredClone(fixture), a = snapshot.accounts[0]!, usage = a.usage!;
+  let time = now;
+  h.dependencies.now = () => time;
+  const weeklyEnd = now + 86_400_000, fiveEnd = now + 3_600_000;
+  const deny = (minutes: number, end: number) => h.coordinator.handleRetry({
+    locationKey: '/one', sessionID: `session-${minutes}`, attempt: 2, identityKey: a.identityKey, modelID: 'fixture',
+    errorType: 'provider.quota', hints: { error: { type: 'usage_limit_reached', limit_window_minutes: minutes, resets_at: end / 1000 } } });
+  await h.coordinator.setMode('auto', 'auto');
+  await deny(10080, weeklyEnd);
+  time += 1_000;
+  await deny(300, fiveEnd);
+  const stored = h.saved.at(-1);
+  expect(stored.cooldowns[a.identityKey]).toEqual(expect.arrayContaining([
+    expect.objectContaining({ failedAtMs: now, resetAtMs: weeklyEnd, scope: expect.objectContaining({ window: 'sevenDay' }) }),
+    expect.objectContaining({ failedAtMs: now + 1_000, resetAtMs: fiveEnd, scope: expect.objectContaining({ window: 'fiveHour' }) }),
+  ]));
+  const restarted = new SelectorCoordinator({ ...h.dependencies, loadState: async () => stored });
+  await restarted.initialize(); restarted.attach(h.adapter);
+  snapshot.accounts = [a];
+  usage.sevenDay = { state: 'available', remainingPercent: 99, resetAtMs: now + 180_000 + 604_800_000 };
+  usage.fiveHour.resetAtMs = fiveEnd;
+  const check = async (at: number, observed = at) => {
+    time = snapshot.generatedAtMs = at; usage.observedAtMs = observed; snapshot.sequence++; h.update(snapshot);
+    return (await restarted.recheck(String(at))).nextCredentialID;
+  };
+  expect(await check(now + 240_000)).toBeNull();
+  usage.fiveHour.resetAtMs = fiveEnd + 18_000_000;
+  expect(await check(fiveEnd, fiveEnd - 1)).toBeNull();
+  expect(await check(fiveEnd + 1)).toBe(a.credentialID);
+});
+
+test('a later success only helps its own model after a positive refresh; a new denial wins', async () => {
+  const h = await harness(), snapshot = structuredClone(fixture), row = snapshot.accounts[0]!;
+  snapshot.accounts = [row]; h.update(snapshot);
+  let time = now;
+  h.dependencies.now = () => time;
+  const { coordinator } = h;
+  await coordinator.setMode('auto', 'enable');
+  const retry = { locationKey: '/one', sessionID: 'session', modelID: 'm', attempt: 2, identityKey: row.identityKey,
+    errorType: 'provider.quota', hints: { error: { type: 'usage_limit_reached', limit_window_minutes: 300, resets_at: now / 1000 + 3600 } } };
+  await coordinator.handleRetry(retry);
+  await coordinator.setMode('paused', 'pause');
+  time += 10_000;
+  const success = { locationKey: '/one', identityKey: row.identityKey, credentialID: row.credentialID, modelID: 'm',
+    startedAtMs: now + 1000, completedAtMs: now + 2000 };
+  row.usage!.observedAtMs = time; snapshot.generatedAtMs = time;
+  for (const extra of [{ modelID: 'other' }, { credentialID: 'credential-b' }, { startedAtMs: now - 1 },
+    { identityKey: fixture.accounts[1]!.identityKey }, { completedAtMs: time + 1 }]) {
+    await coordinator.recordSuccess({ ...success, ...extra });
+    expect((await coordinator.recheck(crypto.randomUUID())).nextCredentialID).toBeNull();
+  }
+  row.usage!.observedAtMs = now + 1999;
+  await coordinator.recordSuccess(success);
+  expect((await coordinator.recheck('stale')).nextCredentialID).toBeNull();
+  row.usage!.observedAtMs = time;
+  expect((await coordinator.recheck('confirmed')).nextCredentialID).toBe(row.credentialID);
+  expect(h.activations).toEqual([]);
+  const restored = new SelectorCoordinator({ ...h.dependencies, loadState: async () => h.saved.at(-1) });
+  await restored.initialize(); restored.attach(h.adapter);
+  expect((await restored.recheck('restart')).nextCredentialID).toBe(row.credentialID);
+  await restored.handleRetry(retry);
+  await restored.recordSuccess(success);
+  expect((await restored.recheck('failed-again')).nextCredentialID).toBeNull();
+  expect(h.activations).toEqual([]);
+});
+
+test('model budget remains protected when an overlapping quota failure recovers', async () => {
+  const h = await harness(), snapshot = structuredClone(fixture), row = snapshot.accounts[0]!;
+  snapshot.accounts = [row]; h.update(snapshot);
+  await h.coordinator.setMode('auto', 'enable');
+  const retry = { locationKey: '/one', sessionID: 'session', modelID: 'm', attempt: 2, identityKey: row.identityKey };
+  await h.coordinator.handleRetry({ ...retry, errorType: 'provider.model-budget-limit', retryAfterMs: 86_400_000 });
+  await h.coordinator.handleRetry({ ...retry, errorType: 'provider.quota',
+    hints: { error: { type: 'usage_limit_reached', limit_window_minutes: 300, resets_at: now / 1000 + 3600 } } });
+  h.dependencies.now = () => now + 10_000;
+  row.usage!.observedAtMs = now + 9000;
+  await h.coordinator.recordSuccess({ ...retry, credentialID: row.credentialID, startedAtMs: now + 100, completedAtMs: now + 1000 });
+  expect((await h.coordinator.recheck('budget')).nextCredentialID).toBeNull();
+});
+
+const scopedRetry = { locationKey: '/one', sessionID: 'test', modelID: 'm', attempt: 2, identityKey: fixture.accounts[0]!.identityKey,
+  errorType: 'provider.quota', hints: { error: { type: 'usage_limit_reached', limit_window_minutes: 300,
+    resets_at: now / 1000 + 3600, resets_in_seconds: 3600 } } };
+
+test.each(['5H', 'provider.model-budget-limit', 'provider.rate-limit', 'provider.quota', 'maintenance'])('paused legacy recovery respects a new %s denial after restart', async kind => {
+  const h = await harness(), snapshot = structuredClone(fixture), row = snapshot.accounts[0]!, usage = row.usage!;
+  snapshot.accounts = [row]; h.update(snapshot);
+  let time = now;
+  h.dependencies.now = () => time;
+  const state = initialState(), key = row.identityKey;
+  const old = { identityKey: key, failedAtMs: now - 86_400_000, resetAtMs: now + 86_400_000,
+    reason: 'quota' as const, source: 'provider' as const, legacy: true as const };
+  state.cooldowns[key] = [old];
+  const start = async () => {
+    const coordinator = new SelectorCoordinator({ ...h.dependencies, loadState: async () => h.saved.at(-1) ?? state });
+    await coordinator.initialize(); coordinator.attach(h.adapter);
+    return coordinator;
+  };
+  const coordinator = await start();
+  await coordinator.recordSuccess({ ...scopedRetry, credentialID: row.credentialID, startedAtMs: now - 60_000, completedAtMs: now - 30_000 });
+  expect((await coordinator.recheck('no-week')).nextCredentialID).toBeNull();
+  usage.sevenDay = { state: 'available', resetAtMs: now + 604_800_000 - 60_000, remainingPercent: 99 };
+  usage.fiveHour.resetAtMs = now + 18_000_000 - 60_000;
+  expect(await coordinator.recheck('renewed')).toMatchObject({ mode: 'paused', nextCredentialID: row.credentialID });
+  expect(h.saved).toEqual([]);
+  const hold = kind === 'maintenance' ? await coordinator.beginMaintenance('hold', 'manual-account-change') : null;
+  const retry = kind === '5H' || hold ? scopedRetry : { ...scopedRetry, hints: {}, retryAfterMs: 3_600_000, errorType: kind };
+  expect(await coordinator.handleRetry(retry)).toBeNull();
+  if (hold) {
+    expect(coordinator.status()).toMatchObject({ mode: 'paused', holdsCount: 1, blockedReason: 'maintenance' });
+    await coordinator.endMaintenance('release', hold.holdToken);
+  }
+  expect(h.saved.at(-1).cooldowns[key]).toEqual([old, expect.objectContaining({ failedAtMs: now, resetAtMs: now + 3_600_000 })]);
+  const restarted = await start();
+  expect((await restarted.recheck('denied')).nextCredentialID).toBeNull();
+  time = snapshot.generatedAtMs = now + 3_600_000;
+  usage.observedAtMs = snapshot.generatedAtMs - 1;
+  expect((await restarted.recheck('too-early')).nextCredentialID).toBeNull();
+  usage.observedAtMs++;
+  expect((await restarted.recheck('confirmed')).nextCredentialID).toBe(row.credentialID);
+  expect(h.activations).toEqual([]);
+});
+
+test.each(['pause', 'config', 'resume'])('a new denial survives %s cancellation without authorizing a switch or a retry', async change => {
+  const h = await harness(), snapshot = structuredClone(fixture);
+  h.update(snapshot); h.setActive('credential-a');
+  await h.coordinator.setMode('auto', 'enable');
+  snapshot.accounts[1]!.usage!.allowed = false;
+  await h.coordinator.handleRetry(scopedRetry);
+  h.dependencies.now = () => now + 5000;
+  await h.coordinator.recordSuccess({ ...scopedRetry, credentialID: 'credential-a', startedAtMs: now + 1000, completedAtMs: now + 2000 });
+  snapshot.accounts[0]!.usage!.observedAtMs = now + 4000;
+  expect((await h.coordinator.recheck('before')).nextCredentialID).toBe('credential-a');
+  snapshot.accounts[1]!.usage!.allowed = true;
+  if (change === 'resume') await h.coordinator.setMode('paused', 'pause-first');
+  const resume = change === 'resume' ? h.coordinator.setMode('auto', 'resume') : undefined;
+  const pending = h.coordinator.handleRetry(scopedRetry);
+  if (change === 'config') h.coordinator.invalidate('checking');
+  const pause = change === 'pause' ? h.coordinator.setMode('paused', 'pause') : undefined;
+  expect(await pending).toBeNull();
+  await Promise.all([pause, resume]);
+  expect(h.activations).toEqual([]);
+  expect(h.saved.at(-1).cooldowns[scopedRetry.identityKey]).toMatchObject([{ failedAtMs: now + 5000 }]);
+  await h.coordinator.setMode('paused', 'inspect');
+  expect((await h.coordinator.recheck('after')).nextCredentialID).toBe('credential-b');
+});
+
+test('failure time and reset hints stay tied to arrival despite queued work', async () => {
+  const h = await harness(), resolve = gate();
+  await h.coordinator.setMode('auto', 'enable');
+  h.setResolveGate(resolve);
+  const work = h.coordinator.requestSelection('prompt'); await h.resolveStarted.promise;
+  const failure = h.coordinator.handleRetry(scopedRetry);
+  h.dependencies.now = () => now + 45_000;
+  resolve.resolve();
+  await work; await failure;
+  expect(h.activations).toEqual([]);
+  expect(h.saved.at(-1).cooldowns[scopedRetry.identityKey]).toMatchObject([
+    { failedAtMs: now, resetAtMs: now + 3600_000, scope: { window: 'fiveHour' } }]);
+});
+
+test('a denial queued behind another retry cannot be its replacement or be retried', async () => {
+  const h = await harness(), resolve = gate();
+  await h.coordinator.setMode('auto', 'enable');
+  h.setResolveGate(resolve);
+  const first = h.coordinator.handleRetry({ ...scopedRetry, identityKey: fixture.accounts[1]!.identityKey });
+  await h.resolveStarted.promise;
+  const second = h.coordinator.handleRetry({ ...scopedRetry, sessionID: 'other' });
+  resolve.resolve();
+  expect(await first).toBeNull();
+  expect(await second).toBeNull();
+  expect(h.activations).toEqual([]);
+  expect(Object.keys(h.saved.at(-1).cooldowns)).toHaveLength(2);
+});
+
+test('an unrelated network error during resolution does not cancel a healthy choice', async () => {
+  const h = await harness(), resolve = gate();
+  await h.coordinator.setMode('auto', 'enable');
+  h.setResolveGate(resolve);
+  const work = h.coordinator.requestSelection('prompt'); await h.resolveStarted.promise;
+  const failure = h.coordinator.handleRetry({ ...scopedRetry, errorType: 'provider.network' });
+  resolve.resolve();
+  expect(await work).toMatchObject({ action: 'activate', credentialID: 'credential-a' });
+  expect(await failure).toBeNull();
+  expect(h.activations).toEqual(['credential-a']);
+});
+
+test('denial during active readback prevents an immediate retry on the newly denied account', async () => {
+  const h = await harness(), activate = gate();
+  await h.coordinator.setMode('auto', 'enable');
+  h.setActivateGate(activate);
+  const first = h.coordinator.handleRetry({ ...scopedRetry, identityKey: fixture.accounts[1]!.identityKey });
+  await h.activateStarted.promise;
+  const second = h.coordinator.handleRetry({ ...scopedRetry, sessionID: 'other' });
+  activate.resolve();
+  expect(await first).toBeNull();
+  expect(await second).toBeNull();
+  expect(h.activations).toEqual(['credential-a']); // The native call was already dispatched.
+  expect(Object.keys(h.saved.at(-1).cooldowns)).toHaveLength(2);
+});
+
+test('a changed binding cannot transfer retry permission from the old identity', async () => {
+  const h = await harness(), validating = gate(), proceed = gate();
+  const snapshot = structuredClone(fixture), a = snapshot.accounts[0]!;
+  await h.coordinator.setMode('auto', 'enable');
+  h.adapter.pluginIDs = async () => { validating.resolve(); await proceed.promise; return []; };
+  const first = h.coordinator.handleRetry({ ...scopedRetry, identityKey: fixture.accounts[1]!.identityKey });
+  await validating.promise;
+  a.identityKey = a.usage!.identityKey = '1'.repeat(64);
+  snapshot.sequence++; h.update(snapshot);
+  const activate = gate(); h.setActivateGate(activate);
+  proceed.resolve(); await h.activateStarted.promise;
+  const second = h.coordinator.handleRetry({ ...scopedRetry, identityKey: a.identityKey, sessionID: 'other' });
+  activate.resolve();
+  expect(await first).toBeNull();
+  expect(await second).toBeNull();
+});
+
+test.each([0, 15_000])('an observation already present at success (%i ms skew) cannot qualify later', async skew => {
+  const h = await harness(), snapshot = structuredClone(fixture), row = snapshot.accounts[0]!;
+  snapshot.accounts = [row]; h.update(snapshot);
+  await h.coordinator.setMode('auto', 'enable');
+  await h.coordinator.handleRetry(scopedRetry);
+  const completedAtMs = now + 5000;
+  h.dependencies.now = () => completedAtMs;
+  row.usage!.observedAtMs = completedAtMs + skew;
+  await h.coordinator.recordSuccess({ ...scopedRetry, credentialID: row.credentialID, startedAtMs: now + 1000, completedAtMs });
+  h.dependencies.now = () => completedAtMs + skew + 1;
+  expect((await h.coordinator.recheck('unchanged')).nextCredentialID).toBeNull();
+  row.usage!.observedAtMs++;
+  expect((await h.coordinator.recheck('fresh')).nextCredentialID).toBe(row.credentialID);
+});
+test('detaching the reporting location preserves a queued denial for the other location', async () => {
+  const h = await harness();
+  h.coordinator.attach({ ...h.adapter, locationKey: '/two' });
+  await h.coordinator.setMode('auto', 'enable');
+  const pending = h.coordinator.handleRetry(scopedRetry);
+  await h.detach();
+  expect(await pending).toBeNull();
+  expect(await h.coordinator.requestSelection('prompt', '/two')).toMatchObject({
+    action: 'keep', credentialID: 'credential-b',
+    exclusions: expect.arrayContaining([{ credentialID: 'credential-a', code: 'cooldown' }]),
+  });
+  expect(h.saved.at(-1).cooldowns[scopedRetry.identityKey]).toMatchObject([{ failedAtMs: now }]);
+  expect(h.activations).toEqual([]);
+});
+
+test('an unowned coordinator or an already detached location cannot record a denial', async () => {
+  const h = await harness();
+  h.coordinator.attach({ ...h.adapter, locationKey: '/two' });
+  await h.coordinator.setMode('auto', 'enable');
+  const pending = h.coordinator.handleRetry(scopedRetry);
+  h.setOwner(false);
+  await h.detach();
+  expect(await pending).toBeNull();
+  h.setOwner(true);
+  expect(await h.coordinator.handleRetry(scopedRetry)).toBeNull();
+  expect(h.saved.at(-1).cooldowns).toEqual({});
+  expect(h.activations).toEqual([]);
+});
+
 test('pause during resolve prevents stale activation and acknowledgement drains queued work', async () => {
   const h = await harness(); await h.coordinator.setMode('auto', 'enable');
   const resolve = gate(); h.setResolveGate(resolve);

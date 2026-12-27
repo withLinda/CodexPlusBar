@@ -60,7 +60,7 @@ test('same-location reload releases its adapter when the original acquisition de
   } finally { await first.detach(); await duplicate.detach(); await other.detach(); await rm(input.directory!, { recursive: true, force: true }); }
 });
 
-test.each(['expiry-selector-v1.1', 'expiry-selector-v1.2', 'expiry-selector-v1.3'])('an older owner (%s) cannot silently handle the new priority order', async version => {
+test.each(['expiry-selector-v1.1', 'expiry-selector-v1.2', 'expiry-selector-v1.3', 'expiry-selector-v1.4', 'expiry-selector-v1.5'])('an older owner (%s) cannot silently handle the new selection policy', async version => {
   const input = await options();
   const first = await acquireOwnership(adapter('/one'), { ...input, version });
   try {

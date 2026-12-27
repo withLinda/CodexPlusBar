@@ -1,11 +1,12 @@
 import type { Plugin } from '@opencode/plugin';
-import { RequestObserver, repairTransportHeaders, type RequestScope } from './request-observer.js';
+import { RequestObserver, repairTransportHeaders, type RequestScope, type PrimarySuccess } from './request-observer.js';
 import { requireHookRegistration } from '../shared/compatibility.js';
 
 /** Capability-checked native hooks. No credentials, bodies, or prompts are retained. */
 export async function registerTransportHooks(ctx: Plugin.Context, observer: RequestObserver,
   managed: () => ReadonlySet<string>, unsupported: (reason: string) => void = () => {},
-  lifecycle: (event: { type: string; created: number; location?: { directory: string }; data: unknown }) => void = () => {}) {
+  lifecycle: (event: { type: string; created: number; location?: { directory: string }; data: unknown }) => void = () => {},
+  success?: (evidence: PrimarySuccess) => void) {
   const locationKey = ctx.location.directory;
   const scope = (event: { sessionID: string; model: { providerID: string; id: string }; agent: string; kind: RequestScope['kind'] }): RequestScope =>
     ({ locationKey, sessionID: event.sessionID, providerID: event.model.providerID, modelID: event.model.id, agent: event.agent, kind: event.kind });
@@ -28,7 +29,9 @@ export async function registerTransportHooks(ctx: Plugin.Context, observer: Requ
     }, { providerID: 'openai' })));
     const events = (() => {
       try {
-        const stream = ctx.event.subscribe({ types: ['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted', 'session.deleted', 'config.updated'], signal: abort.signal });
+        const stream = ctx.event.subscribe({ types: ['session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted',
+          'session.deleted', 'config.updated', 'session.step.started', 'session.step.ended', 'session.step.failed', 'session.retry.scheduled'],
+          signal: abort.signal });
         if (!stream || typeof stream[Symbol.asyncIterator] !== 'function') throw new Error('lifecycle-unavailable');
         return stream;
       } catch {
@@ -38,6 +41,12 @@ export async function registerTransportHooks(ctx: Plugin.Context, observer: Requ
     })();
     const consume = (async () => {
       try { for await (const event of events) {
+        if (event.type === 'session.step.started' || event.type === 'session.step.ended' ||
+            event.type === 'session.step.failed' || event.type === 'session.retry.scheduled') {
+          const evidence = observer.observeStep(locationKey, event);
+          if (evidence) success?.(evidence);
+          continue;
+        }
         if (event.type !== 'config.updated') observer.handleLifecycle(event);
         lifecycle(event);
       } }
